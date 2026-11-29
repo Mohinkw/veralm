@@ -30,33 +30,54 @@ export async function POST(request: NextRequest) {
           ? 'https://sandbox-api.polar.sh/v1'
           : 'https://api.polar.sh/v1';
 
-      const polarRes = await fetch(`${polarBase}/checkouts/`, {
+      const polarPayload: Record<string, unknown> = {
+        products: [polarCreditProductId],
+        amount: amountCents,
+        success_url: `${siteUrl}/developers?topup=success`,
+        allow_discount_codes: false,
+        external_customer_id: auth.user.id,
+        metadata: {
+          type: 'api_credit_topup',
+          userId: auth.user.id,
+          amountCents: String(amountCents),
+        },
+      };
+      if (auth.user.email) {
+        polarPayload.customer_email = auth.user.email;
+      }
+
+      let polarRes = await fetch(`${polarBase}/checkouts/`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${polarToken}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          products: [polarCreditProductId],
-          amount: amountCents,
-          success_url: `${siteUrl}/developers?topup=success`,
-          allow_discount_codes: false,
-          customer_email: auth.user.email || undefined,
-          external_customer_id: auth.user.id,
-          metadata: {
-            type: 'api_credit_topup',
-            userId: auth.user.id,
-            amountCents: String(amountCents),
-          },
-        }),
+        body: JSON.stringify(polarPayload),
       });
 
-      const checkout = await polarRes.json();
+      let checkout = await polarRes.json();
+      // Retry without customer_email if Polar rejects the email domain's MX record
+      if (!polarRes.ok && polarPayload.customer_email && polarRes.status === 422) {
+        delete polarPayload.customer_email;
+        polarRes = await fetch(`${polarBase}/checkouts/`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${polarToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(polarPayload),
+        });
+        checkout = await polarRes.json();
+      }
+
       if (!polarRes.ok || !checkout.url) {
-        return NextResponse.json(
-          { error: checkout.detail || checkout.error || 'Polar top-up checkout failed.' },
-          { status: 502 }
-        );
+        const msg =
+          typeof checkout.detail === 'string'
+            ? checkout.detail
+            : typeof checkout.error === 'string'
+              ? checkout.error
+              : 'Polar top-up checkout failed.';
+        return NextResponse.json({ error: msg }, { status: 502 });
       }
 
       return NextResponse.json({ url: checkout.url, amountCents, provider: 'polar' });
