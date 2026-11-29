@@ -2,12 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { inngest } from '@/inngest/client';
 import { currentAgreementId, isValidUuid, parseJsonObject, requireCreator } from '@/lib/auth/request';
-import { generateSlug, sanitizeHttpUrl } from '@/lib/utils';
+import { generateSlug } from '@/lib/utils';
 import { processArticleEmbeddings } from '@/lib/ai';
 import { executeRawSQL } from '@/db/client';
 import { auditArticleSubmission } from '@/lib/ai-detector';
-
-const ALLOWED_FORMATS = new Set(['markdown', 'html', 'richtext']);
+import { isRateLimited } from '@/lib/rate-limit';
+import { createArticleSchema, parseWithSchema } from '@/lib/validation/schemas';
 
 async function ensureUniqueSlug(baseSlug: string): Promise<string> {
   const safeBase = baseSlug || `post-${crypto.randomBytes(4).toString('hex')}`;
@@ -28,47 +28,26 @@ export async function POST(request: NextRequest) {
   const auth = await requireCreator(request);
   if ('error' in auth) return auth.error;
 
-  const parsed = await parseJsonObject(request);
-  if ('error' in parsed) return parsed.error;
-  const body = parsed.data;
+  if (await isRateLimited(`article-create:creator:${auth.creatorId}`, 15)) {
+    return NextResponse.json(
+      { error: 'Too many article submissions. Please wait a minute and try again.' },
+      { status: 429 }
+    );
+  }
+
+  const parsedJson = await parseJsonObject(request);
+  if ('error' in parsedJson) return parsedJson.error;
+
+  const validated = parseWithSchema(createArticleSchema, parsedJson.data);
+  if ('error' in validated) return validated.error;
+  const input = validated.data;
 
   try {
-    const rawTitle = typeof body.title === 'string' ? body.title.trim() : '';
-    const rawContent = typeof body.content === 'string' ? body.content.trim() : '';
-    const rawCategoryId = typeof body.category_id === 'string' ? body.category_id.trim() : '';
-    const statusArg = body.status === 'draft' ? 'draft' : 'pending_review';
-    const contentFormat =
-      typeof body.content_format === 'string' && ALLOWED_FORMATS.has(body.content_format)
-        ? body.content_format
-        : 'markdown';
-
-    if (!rawTitle || rawTitle.length < 3 || rawTitle.length > 300) {
-      return NextResponse.json(
-        { error: 'Title is required (3 to 300 characters).' },
-        { status: 400 }
-      );
-    }
-
-    if (statusArg === 'draft') {
-      if (rawContent.length < 20) {
-        return NextResponse.json(
-          { error: 'Draft content must be at least 20 characters.' },
-          { status: 400 }
-        );
-      }
-    } else if (rawContent.length < 100) {
-      return NextResponse.json(
-        { error: 'Submitted articles must be at least 100 characters.' },
-        { status: 400 }
-      );
-    }
-
-    if (rawContent.length > 200_000) {
-      return NextResponse.json(
-        { error: 'Article content exceeds maximum 200,000 character limit.' },
-        { status: 400 }
-      );
-    }
+    const rawTitle = input.title;
+    const rawContent = input.content;
+    const rawCategoryId = input.category_id;
+    const statusArg = input.status;
+    const contentFormat = input.content_format;
 
     // Resolve category UUID cleanly
     let validCategoryId: string | null = null;
@@ -88,37 +67,14 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const cleanTags = Array.isArray(body.tags)
-      ? body.tags
-          .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
-          .map((t) => t.trim().slice(0, 50))
-          .slice(0, 20)
-      : [];
+    const cleanTags = input.tags;
+    const cleanImages = input.images.map((img) => ({
+      source_url: img.source_url,
+      caption: img.caption || rawTitle,
+      rights_cleared: img.rights_cleared,
+    }));
 
-    const cleanImages = Array.isArray(body.images)
-      ? body.images
-          .map((img) => {
-            if (typeof img === 'string') {
-              const url = sanitizeHttpUrl(img);
-              return url ? { source_url: url, caption: rawTitle, rights_cleared: true } : null;
-            }
-            if (img && typeof img === 'object' && 'source_url' in img) {
-              const obj = img as { source_url?: unknown; caption?: unknown; rights_cleared?: unknown };
-              const url = sanitizeHttpUrl(typeof obj.source_url === 'string' ? obj.source_url : '');
-              if (!url) return null;
-              return {
-                source_url: url,
-                caption: typeof obj.caption === 'string' ? obj.caption.slice(0, 200) : rawTitle,
-                rights_cleared: Boolean(obj.rights_cleared ?? true),
-              };
-            }
-            return null;
-          })
-          .filter((x): x is NonNullable<typeof x> => x !== null)
-          .slice(0, 15)
-      : [];
-
-    const rawExcerpt = typeof body.excerpt === 'string' ? body.excerpt.trim() : '';
+    const rawExcerpt = input.excerpt || '';
     const cleanExcerpt =
       rawExcerpt ||
       rawContent
@@ -185,11 +141,11 @@ export async function POST(request: NextRequest) {
       cleanExcerpt,
       wordCount,
       cleanTags,
-      typeof body.author_notes === 'string' ? body.author_notes.slice(0, 2000) : null,
-      typeof body.target_audience === 'string' ? body.target_audience.slice(0, 300) : null,
-      JSON.stringify(Array.isArray(body.references) ? body.references.slice(0, 30) : []),
+      input.author_notes || null,
+      input.target_audience || null,
+      JSON.stringify(input.references),
       JSON.stringify(cleanImages),
-      JSON.stringify(Array.isArray(body.source_links) ? body.source_links.slice(0, 30) : []),
+      JSON.stringify(input.source_links),
       finalStatus,
       licensingStatus,
       agreementId,

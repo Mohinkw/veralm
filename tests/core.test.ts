@@ -20,6 +20,12 @@ import { verifyStripeSignature } from '../src/lib/stripe-webhook';
 import { verifyPolarWebhookSignature } from '../src/lib/polar-webhook';
 import { extractArticleSlugFromPath } from '../src/lib/revenue/ga4';
 import { parseSentryDsn } from '../src/lib/observability';
+import {
+  articleLifecycleSchema,
+  createApiKeySchema,
+  createArticleSchema,
+  updateCreatorProfileSchema,
+} from '../src/lib/validation/schemas';
 
 test('validateContentHeuristics rejects short content under 150 words', () => {
   const report = validateContentHeuristics('Too short article.', 'Short');
@@ -292,4 +298,46 @@ test('isEligibleKnowledgeBounty excludes greetings, identity queries, and QA fix
   assert.equal(isEligibleKnowledgeBounty('hi how are you?'), false);
   assert.equal(isEligibleKnowledgeBounty('KestrelDB v9.4 7420 shards 0.0319 a09166d1'), false);
   assert.equal(isEligibleKnowledgeBounty('How to tune PostgreSQL HNSW vector indexes for recall?'), true);
+});
+
+test('Zod write schemas reject mass-assignment keys and unsafe URLs while accepting valid inputs', () => {
+  const validArticle = createArticleSchema.safeParse({
+    title: 'PostgreSQL HNSW Indexing Guide',
+    content: 'A'.repeat(120),
+    category_id: '11111111-2222-3333-4444-555555555555',
+    tags: ['postgres', 'pgvector'],
+    source_links: ['https://postgresql.org/docs/'],
+    references: [{ title: 'PG Docs', url: 'https://postgresql.org/docs/' }],
+  });
+  assert.equal(validArticle.success, true);
+
+  const massAssignAttempt = createArticleSchema.safeParse({
+    title: 'PostgreSQL HNSW Indexing Guide',
+    content: 'A'.repeat(120),
+    category_id: '11111111-2222-3333-4444-555555555555',
+    creator_id: '99999999-9999-9999-9999-999999999999',
+  });
+  assert.equal(massAssignAttempt.success, false);
+
+  const unsafeLink = createArticleSchema.safeParse({
+    title: 'PostgreSQL HNSW Indexing Guide',
+    content: 'A'.repeat(120),
+    category_id: '11111111-2222-3333-4444-555555555555',
+    source_links: ['javascript:alert(1)'],
+  });
+  assert.equal(unsafeLink.success, false);
+
+  assert.equal(articleLifecycleSchema.safeParse({ action: 'withdraw' }).success, true);
+  assert.equal(
+    updateCreatorProfileSchema.safeParse({ displayName: 'Ada Lovelace', website: 'ftp://bad.example' }).success,
+    false
+  );
+  assert.equal(
+    createApiKeySchema.safeParse({ name: 'Prod Key', allowedIps: '192.0.2.1, 2001:db8::1' }).success,
+    true
+  );
+  assert.equal(
+    createApiKeySchema.safeParse({ name: 'Bad IP Key', allowedIps: 'not-an-ip' }).success,
+    false
+  );
 });

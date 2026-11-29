@@ -12,25 +12,6 @@ export const db = drizzle(pool, { schema });
 
 export type DB = typeof db;
 
-// For server-side operations with service role
-export function createServerDB() {
-  const serviceUrl = process.env.SUPABASE_SERVICE_ROLE_KEY 
-    ? process.env.NEXT_PUBLIC_SUPABASE_URL?.replace('https://', `postgresql://postgres:${process.env.SUPABASE_SERVICE_ROLE_KEY}@`) + '/postgres'
-    : process.env.DATABASE_URL;
-    
-  if (!serviceUrl) {
-    throw new Error('Service role database URL not configured');
-  }
-  
-  const servicePool = new Pool({
-    connectionString: serviceUrl,
-    ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false,
-    max: 10,
-  });
-  
-  return drizzle(servicePool, { schema });
-}
-
 // Helper to execute raw SQL
 export async function executeRawSQL(sql: string, params: unknown[] = []) {
   const client = await pool.connect();

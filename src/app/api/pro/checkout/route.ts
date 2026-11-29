@@ -4,11 +4,16 @@ import { parseJsonObject, requireUser } from '@/lib/auth/request';
 import { db } from '@/db/client';
 import { users } from '@/db/schema';
 import { signSessionCookie } from '@/lib/citation-token';
+import { isRateLimited } from '@/lib/rate-limit';
 import { getSiteUrl } from '@/lib/utils';
 
 export async function POST(request: NextRequest) {
   const auth = await requireUser(request);
   if ('error' in auth) return auth.error;
+
+  if (await isRateLimited(`pro-checkout:user:${auth.user.id}`, 10)) {
+    return NextResponse.json({ error: 'Too many checkout attempts. Please wait a minute.' }, { status: 429 });
+  }
 
   const parsed = await parseJsonObject(request);
   if ('error' in parsed) return parsed.error;

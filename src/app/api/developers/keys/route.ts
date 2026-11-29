@@ -1,5 +1,4 @@
 import crypto from 'crypto';
-import net from 'net';
 import { NextRequest, NextResponse } from 'next/server';
 import { and, desc, eq } from 'drizzle-orm';
 import { db } from '@/db/client';
@@ -10,39 +9,11 @@ import {
   PAYG_HOURLY_LIMIT,
   PRO_HOURLY_LIMIT,
   PRO_MONTHLY_QUOTA,
-  type ApiScope,
 } from '@/lib/api-key-auth';
 import { bearerToken, isValidUuid, parseJsonObject, requireUser } from '@/lib/auth/request';
+import { isRateLimited } from '@/lib/rate-limit';
 import { createServerClient } from '@/lib/supabase';
-
-const VALID_SCOPES: ApiScope[] = ['ground:read', 'chat:write', 'mcp:read'];
-
-function sanitizeScopes(raw: unknown): ApiScope[] {
-  if (!Array.isArray(raw)) return [...VALID_SCOPES];
-  const filtered = raw.filter(
-    (s): s is ApiScope => typeof s === 'string' && (VALID_SCOPES as string[]).includes(s)
-  );
-  return filtered.length > 0 ? Array.from(new Set(filtered)) : [...VALID_SCOPES];
-}
-
-function sanitizeAllowedIps(raw: unknown): string[] | null {
-  if (raw === undefined || raw === null) return [];
-  const items = Array.isArray(raw)
-    ? raw
-    : typeof raw === 'string'
-      ? raw.split(',')
-      : [];
-  const out: string[] = [];
-  for (const item of items) {
-    if (typeof item !== 'string') continue;
-    const ip = item.trim();
-    if (!ip) continue;
-    if (net.isIP(ip) === 0) return null;
-    if (!out.includes(ip)) out.push(ip);
-    if (out.length >= 10) break;
-  }
-  return out;
-}
+import { createApiKeySchema, parseWithSchema, updateApiKeySchema } from '@/lib/validation/schemas';
 
 async function touchUserLastSignIn(userId: string, email: string | null) {
   const now = new Date();
@@ -147,6 +118,10 @@ export async function POST(request: NextRequest) {
   const auth = await requireUser(request);
   if ('error' in auth) return auth.error;
 
+  if (await isRateLimited(`dev-keys:user:${auth.user.id}`, 20)) {
+    return NextResponse.json({ error: 'Too many API key requests. Please wait a minute.' }, { status: 429 });
+  }
+
   // Enforce verified account before minting API keys
   const token = bearerToken(request);
   if (token) {
@@ -161,35 +136,20 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  const parsed = await parseJsonObject(request);
-  if ('error' in parsed) return parsed.error;
+  const parsedJson = await parseJsonObject(request);
+  if ('error' in parsedJson) return parsedJson.error;
 
-  const rawName = typeof parsed.data.name === 'string' ? parsed.data.name.trim() : '';
-  if (rawName.length < 2 || rawName.length > 60) {
-    return NextResponse.json({ error: 'Key name must be 2 to 60 characters.' }, { status: 400 });
-  }
+  const validated = parseWithSchema(createApiKeySchema, parsedJson.data);
+  if ('error' in validated) return validated.error;
+  const input = validated.data;
 
-  const allowedIps = sanitizeAllowedIps(parsed.data.allowedIps);
-  if (allowedIps === null) {
-    return NextResponse.json(
-      { error: 'allowedIps must contain valid IPv4 or IPv6 addresses only.' },
-      { status: 400 }
-    );
-  }
-
-  const scopes = sanitizeScopes(parsed.data.scopes);
-  const rawExpDays = parsed.data.expiresInDays;
-  let expiresAt: Date | null = null;
-  if (rawExpDays !== undefined && rawExpDays !== null && rawExpDays !== '') {
-    const days = Number(rawExpDays);
-    if (!Number.isFinite(days) || days < 1 || days > 3650) {
-      return NextResponse.json(
-        { error: 'expiresInDays must be between 1 and 3650 days.' },
-        { status: 400 }
-      );
-    }
-    expiresAt = new Date(Date.now() + Math.floor(days) * 24 * 60 * 60 * 1000);
-  }
+  const rawName = input.name;
+  const allowedIps = input.allowedIps;
+  const scopes = input.scopes;
+  const expiresAt =
+    typeof input.expiresInDays === 'number'
+      ? new Date(Date.now() + Math.floor(input.expiresInDays) * 24 * 60 * 60 * 1000)
+      : null;
 
   try {
     await touchUserLastSignIn(auth.user.id, auth.user.email);
@@ -213,7 +173,7 @@ export async function POST(request: NextRequest) {
     const isPro =
       accountRow?.subscriptionTier === 'pro' &&
       (!accountRow.proExpiresAt || accountRow.proExpiresAt > now);
-    const requestedTier = parsed.data.tier === 'payg' ? 'payg' : isPro ? 'pro' : 'free';
+    const requestedTier = input.tier === 'payg' ? 'payg' : isPro ? 'pro' : 'free';
 
     if (requestedTier === 'payg' && (accountRow?.apiCreditBalanceCents ?? 0) <= 0) {
       return NextResponse.json(
@@ -285,13 +245,17 @@ export async function PATCH(request: NextRequest) {
   const auth = await requireUser(request);
   if ('error' in auth) return auth.error;
 
-  const parsed = await parseJsonObject(request);
-  if ('error' in parsed) return parsed.error;
-
-  const id = typeof parsed.data.id === 'string' ? parsed.data.id.trim() : '';
-  if (!isValidUuid(id)) {
-    return NextResponse.json({ error: 'Valid key id is required.' }, { status: 400 });
+  if (await isRateLimited(`dev-keys:user:${auth.user.id}`, 20)) {
+    return NextResponse.json({ error: 'Too many API key requests. Please wait a minute.' }, { status: 429 });
   }
+
+  const parsedJson = await parseJsonObject(request);
+  if ('error' in parsedJson) return parsedJson.error;
+
+  const validated = parseWithSchema(updateApiKeySchema, parsedJson.data);
+  if ('error' in validated) return validated.error;
+  const input = validated.data;
+  const id = input.id;
 
   try {
     await touchUserLastSignIn(auth.user.id, auth.user.email);
@@ -299,21 +263,17 @@ export async function PATCH(request: NextRequest) {
     const updates: Record<string, unknown> = {};
     let rotatedRawKey: string | undefined;
 
-    if (typeof parsed.data.isActive === 'boolean') {
-      updates.isActive = parsed.data.isActive;
-      updates.disabledReason = parsed.data.isActive ? null : 'manual';
+    if (typeof input.isActive === 'boolean') {
+      updates.isActive = input.isActive;
+      updates.disabledReason = input.isActive ? null : 'manual';
     }
-    if (parsed.data.allowedIps !== undefined) {
-      const ips = sanitizeAllowedIps(parsed.data.allowedIps);
-      if (ips === null) {
-        return NextResponse.json({ error: 'Invalid IP address in allowlist.' }, { status: 400 });
-      }
-      updates.allowedIps = ips;
+    if (input.allowedIps !== undefined) {
+      updates.allowedIps = input.allowedIps;
     }
-    if (parsed.data.scopes !== undefined) {
-      updates.scopes = sanitizeScopes(parsed.data.scopes);
+    if (input.scopes !== undefined) {
+      updates.scopes = input.scopes;
     }
-    if (parsed.data.rotate === true) {
+    if (input.rotate === true) {
       rotatedRawKey = `vlm_live_${crypto.randomBytes(24).toString('hex')}`;
       updates.keyHash = crypto.createHash('sha256').update(rotatedRawKey).digest('hex');
       updates.keyPrefix = rotatedRawKey.slice(0, 16);
@@ -357,6 +317,10 @@ export async function PATCH(request: NextRequest) {
 export async function DELETE(request: NextRequest) {
   const auth = await requireUser(request);
   if ('error' in auth) return auth.error;
+
+  if (await isRateLimited(`dev-keys:user:${auth.user.id}`, 20)) {
+    return NextResponse.json({ error: 'Too many API key requests. Please wait a minute.' }, { status: 429 });
+  }
 
   const id = request.nextUrl.searchParams.get('id')?.trim() || '';
   if (!isValidUuid(id)) {

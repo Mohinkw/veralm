@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import { parseJsonObject, requireCreator } from '@/lib/auth/request';
 import { db } from '@/db/client';
 import { auditLog, creatorProfiles } from '@/db/schema';
+import { isRateLimited } from '@/lib/rate-limit';
 
 function parseStoredTaxId(raw: string | null): { taxFormType: 'w9' | 'w8ben' | null; taxIdMasked: string | null } {
   if (!raw) return { taxFormType: null, taxIdMasked: null };
@@ -46,6 +47,10 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const auth = await requireCreator(request);
   if ('error' in auth) return auth.error;
+
+  if (await isRateLimited(`tax-info:creator:${auth.creatorId}`, 10)) {
+    return NextResponse.json({ error: 'Too many requests. Please wait a minute.' }, { status: 429 });
+  }
 
   const parsed = await parseJsonObject(request);
   if ('error' in parsed) return parsed.error;

@@ -3,6 +3,8 @@ import { isValidUuid, parseJsonObject, requireCreator } from '@/lib/auth/request
 import { deleteArticleEmbeddings, processArticleEmbeddings } from '@/lib/ai';
 import { auditArticleSubmission } from '@/lib/ai-detector';
 import { executeRawSQL } from '@/db/client';
+import { isRateLimited } from '@/lib/rate-limit';
+import { articleLifecycleSchema, parseWithSchema } from '@/lib/validation/schemas';
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -15,6 +17,13 @@ async function handle(request: NextRequest, { params }: Context) {
   const notFound = () => NextResponse.json({ error: 'Article not found.' }, { status: 404 });
   const failure = () => NextResponse.json({ error: 'Could not access article lifecycle.' }, { status: 500 });
   if (!isValidUuid(id)) return notFound();
+
+  if (request.method !== 'GET' && (await isRateLimited(`article-lifecycle:creator:${creatorId}`, 30))) {
+    return NextResponse.json(
+      { error: 'Too many article updates. Please wait a minute and try again.' },
+      { status: 429 }
+    );
+  }
 
   const { data: article, error } = await db
     .from('articles')
@@ -46,28 +55,21 @@ async function handle(request: NextRequest, { params }: Context) {
   }
 
   if (request.method === 'POST') {
-    const parsed = await parseJsonObject(request);
-    if ('error' in parsed) return parsed.error;
-    const body = parsed.data;
-    const action = body.action;
+    const parsedJson = await parseJsonObject(request);
+    if ('error' in parsedJson) return parsedJson.error;
+
+    const validated = parseWithSchema(articleLifecycleSchema, parsedJson.data);
+    if ('error' in validated) return validated.error;
+    const input = validated.data;
+    const action = input.action;
 
     // 1. Update Draft / Publish Draft
-    if (action === 'update_draft' || action === 'publish_draft') {
+    if (input.action === 'update_draft' || input.action === 'publish_draft') {
       if (article.status !== 'draft') {
         return NextResponse.json({ error: 'Only draft articles can be updated with this action.' }, { status: 409 });
       }
-      const nextTitle = typeof body.title === 'string' ? body.title.trim() : '';
-      const nextContent = typeof body.content === 'string' ? body.content.trim() : '';
-      if (!nextTitle || nextTitle.length < 3 || nextTitle.length > 300) {
-        return NextResponse.json({ error: 'Title must be 3 to 300 characters.' }, { status: 400 });
-      }
-      const minLen = action === 'publish_draft' ? 100 : 20;
-      if (nextContent.length < minLen || nextContent.length > 200_000) {
-        return NextResponse.json(
-          { error: `Content must be between ${minLen} and 200,000 characters.` },
-          { status: 400 }
-        );
-      }
+      const nextTitle = input.title;
+      const nextContent = input.content;
 
       const wordCount = nextContent.split(/\s+/).filter(Boolean).length;
       const excerpt = nextContent.replace(/[#*`>\[\]]+/g, '').replace(/\s+/g, ' ').slice(0, 180).trim();
@@ -132,15 +134,9 @@ async function handle(request: NextRequest, { params }: Context) {
     }
 
     // 2. Revise & Resubmit (from requires_revision) or Update Approved Article (creating version snapshot)
-    if (action === 'resubmit' || action === 'update_published') {
-      const nextTitle = typeof body.title === 'string' ? body.title.trim() : '';
-      const nextContent = typeof body.content === 'string' ? body.content.trim() : '';
-      if (!nextTitle || nextTitle.length > 300 || nextContent.length < 150 || nextContent.length > 200_000) {
-        return NextResponse.json(
-          { error: 'A valid title and at least 150 characters of content are required.' },
-          { status: 400 }
-        );
-      }
+    if (input.action === 'resubmit' || input.action === 'update_published') {
+      const nextTitle = input.title;
+      const nextContent = input.content;
 
       if (action === 'resubmit') {
         if (article.status !== 'requires_revision') {

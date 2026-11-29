@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { eq } from 'drizzle-orm';
 import { parseJsonObject, requireCreator } from '@/lib/auth/request';
-import { sanitizeHttpUrl } from '@/lib/utils';
 import { db } from '@/db/client';
 import { creatorProfiles, users } from '@/db/schema';
+import { isRateLimited } from '@/lib/rate-limit';
+import { parseWithSchema, updateCreatorProfileSchema } from '@/lib/validation/schemas';
 
 export async function GET(request: NextRequest) {
   const auth = await requireCreator(request);
@@ -49,58 +50,31 @@ export async function PATCH(request: NextRequest) {
   const auth = await requireCreator(request);
   if ('error' in auth) return auth.error;
 
-  const parsed = await parseJsonObject(request);
-  if ('error' in parsed) return parsed.error;
+  if (await isRateLimited(`profile:creator:${auth.creatorId}`, 20)) {
+    return NextResponse.json({ error: 'Too many profile updates. Please wait a minute.' }, { status: 429 });
+  }
+
+  const parsedJson = await parseJsonObject(request);
+  if ('error' in parsedJson) return parsedJson.error;
+
+  const validated = parseWithSchema(updateCreatorProfileSchema, parsedJson.data);
+  if ('error' in validated) return validated.error;
+  const input = validated.data;
 
   try {
-    const body = parsed.data;
-    const displayName = typeof body.displayName === 'string' ? body.displayName.trim() : '';
-    const bio = typeof body.bio === 'string' ? body.bio.trim() : '';
-    const rawWebsite = typeof body.website === 'string' ? body.website.trim() : '';
-    const primaryNiche = typeof body.primaryNiche === 'string' ? body.primaryNiche.trim() : '';
-    const rawDomain = typeof body.verifiedDomain === 'string' ? body.verifiedDomain.trim().toLowerCase() : '';
-    const rawBadges = Array.isArray(body.verificationBadges)
-      ? body.verificationBadges
-      : typeof body.verificationBadges === 'string'
-        ? body.verificationBadges.split(',')
+    const { displayName, bio, primaryNiche, safeWebsite, verifiedDomain } = input;
+    const rawBadges = Array.isArray(input.verificationBadges)
+      ? input.verificationBadges
+      : typeof input.verificationBadges === 'string'
+        ? input.verificationBadges.split(',')
         : [];
     const badgesList = rawBadges
-      .map((b) => (typeof b === 'string' ? b.trim() : ''))
+      .map((b) => b.trim())
       .filter((b) => b.length > 0 && b.length <= 40)
       .slice(0, 6);
     const verificationBadges: Record<string, string | boolean> = badgesList.length > 0
       ? { credentials: badgesList.join(', ') }
       : {};
-
-    let verifiedDomain: string | null = null;
-    if (rawDomain) {
-      const cleaned = rawDomain.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
-      if (!/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(cleaned) || cleaned.length > 120) {
-        return NextResponse.json(
-          { error: 'Verified domain must be a valid hostname (e.g. stanford.edu).' },
-          { status: 400 }
-        );
-      }
-      verifiedDomain = cleaned;
-    }
-
-    if (!displayName || displayName.length > 100) {
-      return NextResponse.json({ error: 'Display name is required (max 100 chars).' }, { status: 400 });
-    }
-    if (bio.length > 2000) {
-      return NextResponse.json({ error: 'Bio must be 2,000 characters or less.' }, { status: 400 });
-    }
-
-    let safeWebsite: string | null = null;
-    if (rawWebsite) {
-      safeWebsite = sanitizeHttpUrl(rawWebsite);
-      if (!safeWebsite) {
-        return NextResponse.json(
-          { error: 'Website must be a valid http:// or https:// URL.' },
-          { status: 400 }
-        );
-      }
-    }
 
     const categoriesArr = primaryNiche
       ? primaryNiche

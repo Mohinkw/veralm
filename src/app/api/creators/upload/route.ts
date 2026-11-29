@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireCreator } from '@/lib/auth/request';
+import { isRateLimited } from '@/lib/rate-limit';
 
 const ALLOWED_MIME_EXT: Record<string, string> = {
   'image/png': 'png',
@@ -31,6 +32,13 @@ function hasValidImageMagic(buf: Buffer, mime: string): boolean {
 export async function POST(request: NextRequest) {
   const auth = await requireCreator(request);
   if ('error' in auth) return auth.error;
+
+  if (await isRateLimited(`upload:creator:${auth.creatorId}`, 20)) {
+    return NextResponse.json(
+      { error: 'Too many image uploads. Please wait a minute before uploading more.' },
+      { status: 429 }
+    );
+  }
 
   try {
     const form = await request.formData();

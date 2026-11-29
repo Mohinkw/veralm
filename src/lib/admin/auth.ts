@@ -3,8 +3,14 @@ import { createServerClient } from '@/lib/supabase';
 import { db } from '@/db/client';
 import { users } from '@/db/schema';
 import { eq } from 'drizzle-orm';
+import { extractClientIp, isRateLimited } from '@/lib/rate-limit';
 
 export async function requireAdmin(request: NextRequest) {
+  const ip = extractClientIp(request);
+  if (await isRateLimited(`admin:ip:${ip}`, 60)) {
+    return { error: NextResponse.json({ error: 'Too many admin requests. Please slow down.' }, { status: 429 }) };
+  }
+
   const token = request.headers.get('authorization')?.match(/^Bearer (\S+)$/i)?.[1];
   if (!token) return { error: NextResponse.json({ error: 'Sign in required.' }, { status: 401 }) };
   const { data: { user }, error } = await createServerClient().auth.getUser(token);

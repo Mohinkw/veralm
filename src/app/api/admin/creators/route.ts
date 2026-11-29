@@ -3,7 +3,8 @@ import { desc, eq, sql } from 'drizzle-orm';
 import { db } from '@/db/client';
 import { auditLog, creatorProfiles, users } from '@/db/schema';
 import { requireAdmin } from '@/lib/admin/auth';
-import { isValidUuid, parseJsonObject } from '@/lib/auth/request';
+import { parseJsonObject } from '@/lib/auth/request';
+import { adminToggleCreatorSchema, parseWithSchema } from '@/lib/validation/schemas';
 
 export async function GET(request: NextRequest) {
   try {
@@ -51,14 +52,10 @@ export async function PATCH(request: NextRequest) {
 
     const parsed = await parseJsonObject(request);
     if ('error' in parsed) return parsed.error;
-    const body = parsed.data;
 
-    const creatorId = body.creatorId;
-    const isActive = typeof body.isActive === 'boolean' ? body.isActive : null;
-
-    if (!isValidUuid(creatorId) || isActive === null) {
-      return NextResponse.json({ error: 'Valid creatorId UUID and isActive boolean are required.' }, { status: 400 });
-    }
+    const validated = parseWithSchema(adminToggleCreatorSchema, parsed.data);
+    if ('error' in validated) return validated.error;
+    const { creatorId, isActive } = validated.data;
 
     const updated = await db.transaction(async (tx) => {
       const [row] = await tx
