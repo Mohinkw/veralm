@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq, sql } from 'drizzle-orm';
 import { db } from '@/db/client';
-import { categories } from '@/db/schema';
+import { articles, categories } from '@/db/schema';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
@@ -11,12 +13,19 @@ export async function GET() {
         name: categories.name,
         slug: categories.slug,
         description: categories.description,
+        sortOrder: categories.sortOrder,
+        articleCount: sql<number>`COUNT(${articles.id}) FILTER (WHERE ${articles.status} = 'approved')::int`,
       })
       .from(categories)
+      .leftJoin(articles, eq(articles.categoryId, categories.id))
       .where(eq(categories.isActive, true))
+      .groupBy(categories.id, categories.name, categories.slug, categories.description, categories.sortOrder)
       .orderBy(asc(categories.sortOrder), asc(categories.name));
 
-    return NextResponse.json({ categories: rows });
+    return NextResponse.json(
+      { categories: rows },
+      { headers: { 'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600' } }
+    );
   } catch (err) {
     console.error('[Categories GET] Error:', err);
     return NextResponse.json({ error: 'Could not load categories.' }, { status: 500 });

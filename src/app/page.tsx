@@ -95,12 +95,9 @@ const SUGGESTIONS = [
   { icon: PenSquare,  label: 'Write or summarize',      query: 'Draft a concise executive briefing on AI model monetization for creators' },
 ];
 
-const FOCUS_PILLS: Array<{ slug: string | null; label: string }> = [
+const DEFAULT_FOCUS_PILLS: Array<{ slug: string | null; label: string }> = [
   { slug: null, label: 'All Experts' },
   { slug: 'technology', label: 'Technology' },
-  { slug: 'personal-finance', label: 'Finance' },
-  { slug: 'health-wellness', label: 'Health' },
-  { slug: 'science', label: 'Science' },
   { slug: 'business', label: 'Business' },
   { slug: 'education', label: 'Education' },
 ];
@@ -132,7 +129,31 @@ export default function AIChatPage() {
   const [sharedMap, setSharedMap] = useState<Record<string, string>>({});
   const [listening, setListening] = useState(false);
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
+  const [focusPills, setFocusPills] = useState<Array<{ slug: string | null; label: string }>>(DEFAULT_FOCUS_PILLS);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  // Dynamically load Focus Pills for categories that have >= 1 approved article
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/categories');
+        const data = await res.json();
+        if (!res.ok || !Array.isArray(data?.categories) || cancelled) return;
+        const populated = data.categories
+          .filter((c: { articleCount?: number }) => Number(c.articleCount || 0) > 0)
+          .map((c: { slug: string; name: string }) => ({ slug: c.slug, label: c.name }));
+        if (populated.length > 0) {
+          setFocusPills([{ slug: null, label: 'All Experts' }, ...populated]);
+        }
+      } catch {
+        // Keep defaults on transient network error
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [helpMenuOpen, setHelpMenuOpen] = useState(false);
   const [sessionId] = useState(() => crypto.randomUUID());
@@ -963,7 +984,7 @@ export default function AIChatPage() {
 
               {/* Prompt Focus & Deep Synthesis Controls */}
               <div className="flex flex-wrap items-center justify-center gap-1.5">
-                {FOCUS_PILLS.map((pill) => {
+                {focusPills.map((pill) => {
                   const active = activeCategory === pill.slug;
                   return (
                     <button
