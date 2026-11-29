@@ -71,11 +71,16 @@ export default function CreatorDashboardPage() {
             headers: { Authorization: `Bearer ${session.access_token}` },
             cache: 'no-store',
           }),
-          fetch('/api/creators/bounties', {
-            headers: { Authorization: `Bearer ${session.access_token}` },
-            cache: 'no-store',
-          }).catch(() => null),
+          user.isAdmin
+            ? fetch('/api/creators/bounties', {
+                headers: { Authorization: `Bearer ${session.access_token}` },
+                cache: 'no-store',
+              }).catch(() => null)
+            : Promise.resolve(null),
         ]);
+        if (!user.isAdmin && !cancelled) {
+          setBounties([]);
+        }
         if (bountiesRes?.ok) {
           const bData = await bountiesRes.json().catch(() => null);
           if (!cancelled && Array.isArray(bData?.bounties)) {
@@ -103,7 +108,7 @@ export default function CreatorDashboardPage() {
     return () => {
       cancelled = true;
     };
-  }, [authLoading, user.id]);
+  }, [authLoading, user.id, user.isAdmin]);
 
   const approvedArticles = articles.filter(a => a.status === 'approved');
   const pendingArticles = articles.filter(a => a.status === 'under_ai_review' || a.status === 'pending_review');
@@ -229,7 +234,7 @@ export default function CreatorDashboardPage() {
             </div>
           </div>
 
-          {bounties.length > 0 && (
+          {user.isAdmin && bounties.length > 0 && (
             <div className="bg-card border border-primary/20 rounded-2xl p-5 shadow-sm space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>

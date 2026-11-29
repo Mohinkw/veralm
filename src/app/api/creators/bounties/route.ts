@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireCreator } from '@/lib/auth/request';
+import { requireAdmin } from '@/lib/admin/auth';
 import { executeRawSQL } from '@/db/client';
 import { isEligibleKnowledgeBounty } from '@/lib/rag-utils';
 
 export async function GET(request: NextRequest) {
-  const auth = await requireCreator(request);
-  if ('error' in auth) return auth.error;
+  const auth = await requireAdmin(request);
+  if (auth.error) return auth.error;
 
   try {
     const res = await executeRawSQL(
