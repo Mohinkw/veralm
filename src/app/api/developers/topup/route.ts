@@ -18,16 +18,67 @@ export async function POST(request: NextRequest) {
   }
 
   const amountCents = Math.round(rawAmount * 100);
+  const siteUrl = getSiteUrl();
+
+  // Primary path: Polar.sh (Merchant of Record — no Stripe account required)
+  const polarToken = process.env.POLAR_ACCESS_TOKEN;
+  const polarCreditProductId = process.env.POLAR_API_CREDIT_PRODUCT_ID;
+  if (polarToken && polarCreditProductId) {
+    try {
+      const polarBase =
+        process.env.POLAR_SERVER === 'sandbox'
+          ? 'https://sandbox-api.polar.sh/v1'
+          : 'https://api.polar.sh/v1';
+
+      const polarRes = await fetch(`${polarBase}/checkouts/`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${polarToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          products: [polarCreditProductId],
+          amount: amountCents,
+          success_url: `${siteUrl}/developers?topup=success`,
+          allow_discount_codes: false,
+          customer_email: auth.user.email || undefined,
+          external_customer_id: auth.user.id,
+          metadata: {
+            type: 'api_credit_topup',
+            userId: auth.user.id,
+            amountCents: String(amountCents),
+          },
+        }),
+      });
+
+      const checkout = await polarRes.json();
+      if (!polarRes.ok || !checkout.url) {
+        return NextResponse.json(
+          { error: checkout.detail || checkout.error || 'Polar top-up checkout failed.' },
+          { status: 502 }
+        );
+      }
+
+      return NextResponse.json({ url: checkout.url, amountCents, provider: 'polar' });
+    } catch (err) {
+      console.error('[Developer Topup Polar] Error:', err);
+      return NextResponse.json({ error: 'Polar checkout failed.' }, { status: 500 });
+    }
+  }
+
+  // Fallback path: Stripe Checkout
   const stripeKey = process.env.STRIPE_SECRET_KEY;
   if (!stripeKey) {
     return NextResponse.json(
-      { error: 'Stripe billing is not configured in this environment.' },
+      {
+        error:
+          'Configure POLAR_API_CREDIT_PRODUCT_ID in your environment (with a Pay-What-You-Want Polar product) to enable wallet top-ups.',
+      },
       { status: 503 }
     );
   }
 
   try {
-    const siteUrl = getSiteUrl();
     const params = new URLSearchParams({
       mode: 'payment',
       'line_items[0][price_data][currency]': 'usd',
@@ -64,7 +115,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    return NextResponse.json({ url: session.url, amountCents });
+    return NextResponse.json({ url: session.url, amountCents, provider: 'stripe' });
   } catch (err) {
     console.error('[Developer Topup POST] Error:', err);
     return NextResponse.json({ error: 'Top-up initialization failed.' }, { status: 500 });

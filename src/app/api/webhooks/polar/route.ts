@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { db } from '@/db/client';
-import { users } from '@/db/schema';
+import { apiCreditTransactions, users } from '@/db/schema';
 import { isValidUuid } from '@/lib/auth/request';
 import { verifyPolarWebhookSignature } from '@/lib/polar-webhook';
 
@@ -161,6 +161,52 @@ export async function POST(request: NextRequest) {
 
       case 'subscription.revoked': {
         await setProTier({ userId, email, tier: 'free', proExpiresAt: null });
+        break;
+      }
+
+      case 'order.paid':
+      case 'order.created': {
+        const isPaid =
+          event.type === 'order.paid' ||
+          data.paid === true ||
+          asString(data.status) === 'paid';
+        if (!isPaid || metadata.type !== 'api_credit_topup') break;
+
+        const orderId = asString(data.id);
+        const rawAmount = Number(metadata.amountCents || data.amount || data.subtotal_amount || 0);
+        if (userId && isValidUuid(userId) && Number.isFinite(rawAmount) && rawAmount > 0) {
+          const idempotencyKey = orderId ? `polar:${orderId}` : null;
+          const existingTx = idempotencyKey
+            ? await db
+                .select({ id: apiCreditTransactions.id })
+                .from(apiCreditTransactions)
+                .where(eq(apiCreditTransactions.stripeSessionId, idempotencyKey))
+                .limit(1)
+            : [];
+
+          if (existingTx.length === 0) {
+            const amountCents = Math.floor(rawAmount);
+            const [updatedUser] = await db
+              .update(users)
+              .set({
+                apiCreditBalanceCents: sql`${users.apiCreditBalanceCents} + ${amountCents}`,
+                updatedAt: new Date(),
+              })
+              .where(eq(users.id, userId))
+              .returning({ balance: users.apiCreditBalanceCents });
+
+            if (updatedUser) {
+              await db.insert(apiCreditTransactions).values({
+                userId,
+                amountCents,
+                balanceAfterCents: updatedUser.balance,
+                txType: 'topup',
+                description: `Polar wallet top-up ($${(amountCents / 100).toFixed(2)})`,
+                stripeSessionId: idempotencyKey,
+              });
+            }
+          }
+        }
         break;
       }
 
