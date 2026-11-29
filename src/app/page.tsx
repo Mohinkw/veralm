@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { VeraLMLogo } from '@/components/veralm-logo';
 import {
@@ -41,9 +42,13 @@ import {
 import { cn, formatRelativeTime } from '@/lib/utils';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { useAccount } from '@/lib/account-context';
-import { MarkdownRenderer } from '@/components/markdown-renderer';
 import { ChatLoadingStatus } from '@/components/chat-loading-status';
 import type { SearchArticleUsed, SearchCitation } from '@/types';
+
+const MarkdownRenderer = dynamic(
+  () => import('@/components/markdown-renderer').then((m) => m.MarkdownRenderer),
+  { ssr: false }
+);
 
 /* ─── Types ─────────────────────────────────────────────── */
 interface SearchResponse {
@@ -130,7 +135,8 @@ export default function AIChatPage() {
   const [listening, setListening] = useState(false);
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
   const [focusPills, setFocusPills] = useState<Array<{ slug: string | null; label: string }>>(DEFAULT_FOCUS_PILLS);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
 
   // Dynamically load Focus Pills for categories that have >= 1 approved article
   useEffect(() => {
@@ -198,9 +204,6 @@ export default function AIChatPage() {
 
   useEffect(() => {
     setCurrentId(crypto.randomUUID());
-    if (window.innerWidth >= 1024) {
-      setSidebarOpen(true);
-    }
 
     const params = new URLSearchParams(window.location.search);
     const cat = params.get('category');
@@ -537,10 +540,10 @@ export default function AIChatPage() {
   return (
     <div className="flex h-[100dvh] overflow-hidden bg-background text-foreground relative">
       {/* Mobile & Tablet Sidebar Backdrop */}
-      {sidebarOpen && (
+      {mobileSidebarOpen && (
         <div
           className="fixed inset-0 z-30 bg-black/50 lg:hidden"
-          onClick={() => setSidebarOpen(false)}
+          onClick={() => setMobileSidebarOpen(false)}
           aria-hidden="true"
         />
       )}
@@ -548,11 +551,13 @@ export default function AIChatPage() {
       {/* ════════════ SIDEBAR ════════════ */}
       <aside
         className={cn(
-          'flex flex-col shrink-0 transition-all duration-200 border-r border-border',
+          'flex flex-col shrink-0 transition-transform duration-200 border-r border-border',
           'bg-card dark:bg-[#171717]',
-          sidebarOpen
-            ? 'fixed inset-y-0 left-0 z-40 w-72 max-w-[85vw] shadow-2xl overflow-visible lg:static lg:z-auto lg:w-64 lg:shadow-none'
-            : 'w-0 overflow-hidden border-r-0'
+          'fixed inset-y-0 left-0 z-40 w-72 max-w-[85vw]',
+          mobileSidebarOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full pointer-events-none',
+          desktopSidebarOpen
+            ? 'lg:static lg:z-auto lg:w-64 lg:translate-x-0 lg:pointer-events-auto lg:shadow-none'
+            : 'lg:hidden'
         )}
       >
         {/* Top Header */}
@@ -671,7 +676,7 @@ export default function AIChatPage() {
                   <div className="text-[10px] opacity-80 truncate">Ad-free & full vault access</div>
                 </div>
               </div>
-              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500 text-white shrink-0">
+              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-700 text-white shrink-0">
                 PRO
               </span>
             </Link>
@@ -857,15 +862,26 @@ export default function AIChatPage() {
           <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto shrink-0">
             <button
               type="button"
-              onClick={() => setSidebarOpen(o => !o)}
+              onClick={() => {
+                if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
+                  setDesktopSidebarOpen((o) => !o);
+                } else {
+                  setMobileSidebarOpen((o) => !o);
+                }
+              }}
               className="p-2 rounded-xl hover:bg-accent text-muted-foreground hover:text-foreground transition-colors"
-              aria-label={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
-              title={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
+              aria-label="Toggle sidebar"
+              title="Toggle sidebar"
             >
-              {sidebarOpen ? (
-                <PanelLeftClose className="h-5 w-5" />
+              {desktopSidebarOpen ? (
+                <PanelLeftClose className="h-5 w-5 hidden lg:block" />
               ) : (
-                <PanelLeftOpen className="h-5 w-5" />
+                <PanelLeftOpen className="h-5 w-5 hidden lg:block" />
+              )}
+              {mobileSidebarOpen ? (
+                <PanelLeftClose className="h-5 w-5 lg:hidden" />
+              ) : (
+                <PanelLeftOpen className="h-5 w-5 lg:hidden" />
               )}
             </button>
             <div className="hidden sm:flex items-center gap-1.5 px-3 py-1 rounded-full border border-border bg-card/80 backdrop-blur text-xs font-medium whitespace-nowrap">
@@ -878,9 +894,9 @@ export default function AIChatPage() {
             {!user.isPro && (
               <Link
                 href="/pro"
-                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold border border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20 transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold border border-amber-600/40 bg-amber-500/10 text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 transition-colors whitespace-nowrap"
               >
-                <Crown className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                <Crown className="h-3.5 w-3.5 text-amber-700 dark:text-amber-400 shrink-0" />
                 <span className="hidden lg:inline">Upgrade to Pro</span>
                 <span className="lg:hidden">Pro</span>
               </Link>
@@ -888,7 +904,7 @@ export default function AIChatPage() {
             {/* Earn as a Creator */}
             <Link
               href={user.isLoggedIn ? '/creators/dashboard' : '/creators'}
-              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold border transition-all bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/20 whitespace-nowrap"
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold border transition-all bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 border-emerald-600/35 hover:bg-emerald-500/20 whitespace-nowrap"
             >
               <TrendingUp className="h-3.5 w-3.5 shrink-0" />
               <span className="hidden lg:inline">Earn as a Creator</span>

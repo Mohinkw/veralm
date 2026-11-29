@@ -41,7 +41,7 @@ export function AdSenseScript({ clientId }: { clientId?: string }) {
       id="adsense-loader"
       src={`https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${clientId}`}
       crossOrigin="anonymous"
-      strategy="afterInteractive"
+      strategy="lazyOnload"
     />
   );
 }

@@ -54,8 +54,8 @@ export function Navbar({ activePage }: { activePage?: string }) {
           <Link
             href={user.isLoggedIn ? '/creators/dashboard' : '/creators'}
             className={`inline-flex items-center gap-1 text-xs sm:text-sm font-semibold px-2 sm:px-3 py-1.5 rounded-md transition-colors whitespace-nowrap ${activePage === 'creators'
-              ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/10'
-              : 'text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10'
+              ? 'text-emerald-800 dark:text-emerald-300 bg-emerald-500/10'
+              : 'text-emerald-800 dark:text-emerald-300 hover:bg-emerald-500/10'
               }`}
             title="Earn as a Creator — dashboard, articles, earnings & more"
           >
@@ -117,16 +117,16 @@ export function Navbar({ activePage }: { activePage?: string }) {
           {!user.isPro ? (
             <Link
               href="/pro"
-              className="inline-flex items-center gap-1 text-xs font-semibold px-2 sm:px-3 py-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 text-xs font-semibold px-2 sm:px-3 py-1.5 rounded-full border border-amber-600/40 bg-amber-500/10 text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 transition-colors whitespace-nowrap shrink-0"
             >
-              <Crown className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+              <Crown className="h-3.5 w-3.5 text-amber-700 dark:text-amber-400 shrink-0" />
               <span className="hidden lg:inline">Upgrade to Pro</span>
               <span className="lg:hidden">Pro</span>
             </Link>
           ) : (
             <Link
               href="/pro"
-              className="inline-flex items-center gap-1 text-xs font-semibold px-2 py-1 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 text-xs font-semibold px-2 py-1 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300 whitespace-nowrap shrink-0"
             >
               <Crown className="h-3 w-3 shrink-0" />
               <span>PRO</span>
