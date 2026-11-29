@@ -3,9 +3,10 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { DollarSign, Shield, BookOpen, ArrowRight, CheckCircle2, TrendingUp, Users, Award, Lock, Mail, User, AlertCircle, Loader2 } from 'lucide-react';
+import { DollarSign, Shield, BookOpen, ArrowRight, CheckCircle2, TrendingUp, Users, Award, Mail, User, AlertCircle, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { PasswordInput } from '@/components/ui/password-input';
 import { Navbar } from '@/components/navbar';
 import { useAccount } from '@/lib/account-context';
 import { supabase } from '@/lib/supabase';
@@ -337,19 +338,14 @@ export default function CreatorLandingPage() {
                   <label className="block text-xs font-medium mb-1.5" htmlFor="creator-password">
                     Password
                   </label>
-                  <div className="relative">
-                    <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                    <Input
-                      id="creator-password"
-                      type="password"
-                      required
-                      minLength={6}
-                      placeholder="At least 6 characters"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      className="pl-9"
-                    />
-                  </div>
+                  <PasswordInput
+                    id="creator-password"
+                    required
+                    minLength={6}
+                    placeholder="At least 6 characters"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                  />
                 </div>
 
                 <Button type="submit" size="lg" className="w-full gap-2" disabled={isLoading}>

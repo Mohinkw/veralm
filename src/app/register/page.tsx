@@ -3,10 +3,11 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowRight, Mail, Lock, User, AlertCircle, CheckCircle } from 'lucide-react';
+import { ArrowRight, Mail, User, AlertCircle, CheckCircle } from 'lucide-react';
 import { VeraLMLogo } from '@/components/veralm-logo';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { PasswordInput } from '@/components/ui/password-input';
 import { supabase } from '@/lib/supabase';
 import { useAccount } from '@/lib/account-context';
 
@@ -197,19 +198,15 @@ export default function RegisterPage() {
               <label htmlFor="reg-password" className="text-xs font-semibold text-foreground">
                 Password
               </label>
-              <div className="relative">
-                <Lock className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-                <Input
-                  id="reg-password"
-                  type="password"
-                  required
-                  minLength={6}
-                  placeholder="Create a password (min 6 chars)"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="pl-9 h-9 text-sm"
-                />
-              </div>
+              <PasswordInput
+                id="reg-password"
+                required
+                minLength={6}
+                placeholder="Create a password (min 6 chars)"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="h-9 text-sm"
+              />
             </div>
 
             <Button type="submit" disabled={isLoading} className="w-full mt-2">

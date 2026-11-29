@@ -7,6 +7,7 @@ import { ArrowRight, Lock, Mail, AlertCircle, CheckCircle2 } from 'lucide-react'
 import { VeraLMLogo } from '@/components/veralm-logo';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { PasswordInput } from '@/components/ui/password-input';
 import { supabase } from '@/lib/supabase';
 
 function LoginFormContent() {
@@ -224,18 +225,14 @@ function LoginFormContent() {
                     Forgot password?
                   </button>
                 </div>
-                <div className="relative">
-                  <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-                  <Input
-                    id="login-password"
-                    type="password"
-                    required
-                    placeholder="••••••••"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="pl-9 h-9 text-sm"
-                  />
-                </div>
+                <PasswordInput
+                  id="login-password"
+                  required
+                  placeholder="••••••••"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="h-9 text-sm"
+                />
               </div>
             )}
 
@@ -244,19 +241,15 @@ function LoginFormContent() {
                 <label htmlFor="recovery-password" className="text-xs font-semibold text-foreground">
                   New Password
                 </label>
-                <div className="relative">
-                  <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-                  <Input
-                    id="recovery-password"
-                    type="password"
-                    required
-                    minLength={6}
-                    placeholder="At least 6 characters"
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    className="pl-9 h-9 text-sm"
-                  />
-                </div>
+                <PasswordInput
+                  id="recovery-password"
+                  required
+                  minLength={6}
+                  placeholder="At least 6 characters"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className="h-9 text-sm"
+                />
               </div>
             )}
 
