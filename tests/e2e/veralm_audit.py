@@ -814,7 +814,7 @@ Reference documentation: [Distributed Storage Standard](https://example.org/kest
             {"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
         )
         mcp_tools = [t.get("name") for t in mcp_list.get("result", {}).get("tools", [])] if isinstance(mcp_list, dict) else []
-        mcp_call_code, mcp_call = http_json(
+        mcp_unauth_code, _ = http_json(
             "POST",
             f"{BASE_URL}/api/mcp",
             {
@@ -824,13 +824,33 @@ Reference documentation: [Distributed Storage Standard](https://example.org/kest
                 "params": {"name": "query_verified_knowledge", "arguments": {"query": "pgvector HNSW", "limit": 2}},
             },
         )
+        k_mcp_code, k_mcp = http_json(
+            "POST",
+            f"{BASE_URL}/api/developers/keys",
+            {"name": f"MCP Key {run_id}", "scopes": ["mcp:read"]},
+            headers={"Authorization": f"Bearer {c_token}"},
+        )
+        mcp_call_code, mcp_call = (0, {})
+        if k_mcp_code == 201 and isinstance(k_mcp, dict) and k_mcp.get("rawKey"):
+            mcp_call_code, mcp_call = http_json(
+                "POST",
+                f"{BASE_URL}/api/mcp",
+                {
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "tools/call",
+                    "params": {"name": "query_verified_knowledge", "arguments": {"query": "pgvector HNSW", "limit": 2}},
+                },
+                headers={"Authorization": f"Bearer {k_mcp['rawKey']}"},
+            )
         mcp_ok = (
             mcp_code == 200
             and "query_verified_knowledge" in mcp_tools
+            and mcp_unauth_code == 401
             and mcp_call_code == 200
             and bool(mcp_call.get("result", {}).get("content"))
         )
-        record(results, "/api/mcp JSON-RPC tools/list & tools/call work end-to-end", mcp_ok, mcp_tools)
+        record(results, "/api/mcp JSON-RPC tools/list & auth-gated tools/call work end-to-end", mcp_ok, f"unauth={mcp_unauth_code}, auth={mcp_call_code}")
 
         # 2. /developers responsive + API key minting + /api/v1/ground (401 unauth -> 200 valid key)
         page.set_viewport_size({"width": 320, "height": 568})

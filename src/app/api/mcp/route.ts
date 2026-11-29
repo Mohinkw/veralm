@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { eq } from 'drizzle-orm';
-import { db } from '@/db/client';
-import { categories } from '@/db/schema';
-import { authenticateAndMeterApiKey, extractApiKeyFromRequest } from '@/lib/api-key-auth';
-import { extractClientIp, isRateLimited } from '@/lib/rate-limit';
+import { db, executeRawSQL } from '@/db/client';
+import { categories, searchQueries } from '@/db/schema';
+import { authenticateAndMeterApiKey } from '@/lib/api-key-auth';
 import { searchKnowledgeBase } from '@/lib/services/search';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const MCP_TOOLS = [
   {
@@ -32,8 +33,17 @@ function jsonRpcResult(id: string | number | null, result: unknown, headers?: Re
   return NextResponse.json({ jsonrpc: '2.0', id, result }, headers ? { headers } : undefined);
 }
 
-function jsonRpcError(id: string | number | null, code: number, message: string, status = 200) {
-  return NextResponse.json({ jsonrpc: '2.0', id, error: { code, message } }, { status });
+function jsonRpcError(
+  id: string | number | null,
+  code: number,
+  message: string,
+  status = 200,
+  headers?: Record<string, string>
+) {
+  return NextResponse.json(
+    { jsonrpc: '2.0', id, error: { code, message } },
+    headers ? { status, headers } : { status }
+  );
 }
 
 export async function POST(request: NextRequest) {
@@ -62,26 +72,19 @@ export async function POST(request: NextRequest) {
   if (method === 'tools/call') {
     const toolName = body?.params?.name;
     const args = body?.params?.arguments || {};
-    let quotaHeaders: Record<string, string> | undefined;
 
-    if (extractApiKeyFromRequest(request)) {
-      const keyResult = await authenticateAndMeterApiKey(request, 'mcp:read');
-      if ('error' in keyResult) {
-        const errBody = await keyResult.error.json().catch(() => ({ error: 'Unauthorized' }));
-        return jsonRpcError(id, -32001, errBody.error || 'API key rejected', keyResult.error.status);
-      }
-      quotaHeaders = keyResult.auth.headers;
-    } else {
-      const ip = extractClientIp(request);
-      if (await isRateLimited(`mcp:${ip}`, 3)) {
-        return jsonRpcError(
-          id,
-          -32002,
-          'Anonymous MCP hourly demo limit (3/hr) reached. Pass Authorization: Bearer vlm_live_... API key.',
-          429
-        );
-      }
+    // Always require a valid vlm_live_... API key with mcp:read scope for tool execution
+    const keyResult = await authenticateAndMeterApiKey(request, 'mcp:read');
+    if ('error' in keyResult) {
+      const errBody = await keyResult.error.json().catch(() => ({ error: 'Unauthorized' }));
+      return jsonRpcError(
+        id,
+        keyResult.error.status === 429 ? -32002 : -32001,
+        errBody.error || 'API key rejected',
+        keyResult.error.status
+      );
     }
+    const keyAuth = keyResult.auth;
 
     if (toolName === 'list_knowledge_categories') {
       const rows = await db
@@ -92,23 +95,66 @@ export async function POST(request: NextRequest) {
       return jsonRpcResult(
         id,
         { content: [{ type: 'text', text: JSON.stringify({ categories: rows }, null, 2) }] },
-        quotaHeaders
+        keyAuth.headers
       );
     }
 
     if (toolName === 'query_verified_knowledge') {
       const query = typeof args.query === 'string' ? args.query.trim() : '';
-      if (query.length < 2) {
-        return jsonRpcError(id, -32602, 'Invalid params: query is required (min 2 chars).');
+      if (query.length < 2 || query.length > 500) {
+        return jsonRpcError(
+          id,
+          -32602,
+          'Invalid params: query must be 2 to 500 characters.',
+          400,
+          keyAuth.headers
+        );
       }
       const category = typeof args.category === 'string' ? args.category.trim() : undefined;
       const limit = Math.min(8, Math.max(1, Math.floor(Number(args.limit ?? 4) || 4)));
 
+      const startMs = Date.now();
       const { vaultResults, vaultSource } = await searchKnowledgeBase(query, {
         categorySlug: category,
         limit,
       });
       const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://veralm.com';
+
+      // Log attribution so creators earn royalties from MCP tool calls
+      try {
+        const realRows = vaultResults.filter((r) => UUID_RE.test(r.article_id));
+        const [savedQuery] = await db
+          .insert(searchQueries)
+          .values({
+            userId: keyAuth.userId,
+            sessionId: `mcp:${keyAuth.keyPrefix}`,
+            queryText: query,
+            modelUsed: 'mcp-server-v1',
+            articlesCited: realRows.map((r) => r.article_id),
+            latencyMs: Date.now() - startMs,
+            revenuePeriod: new Date().toISOString().slice(0, 7),
+          })
+          .returning({ id: searchQueries.id });
+
+        if (savedQuery && realRows.length > 0) {
+          const share = 1 / realRows.length;
+          for (let idx = 0; idx < realRows.length; idx++) {
+            const row = realRows[idx];
+            await executeRawSQL(
+              `WITH target AS (SELECT creator_id FROM articles WHERE id = $2::uuid)
+               INSERT INTO article_usage_events (
+                 query_id, article_id, creator_id, retrieval_rank,
+                 relevance_score, contribution_weight, was_cited
+               )
+               SELECT $1::uuid, $2::uuid, creator_id, $3, $4, $5, true
+               FROM target`,
+              [savedQuery.id, row.article_id, idx + 1, row.similarity ?? 0.5, share]
+            );
+          }
+        }
+      } catch (attrErr) {
+        console.error('[MCP] Attribution log error:', attrErr);
+      }
 
       const formatted = vaultResults.map((r, i) => ({
         index: i + 1,
@@ -130,12 +176,12 @@ export async function POST(request: NextRequest) {
             },
           ],
         },
-        quotaHeaders
+        keyAuth.headers
       );
     }
 
-    return jsonRpcError(id, -32601, `Unknown tool: ${String(toolName)}`);
+    return jsonRpcError(id, -32601, `Unknown tool: ${String(toolName)}`, 400, keyAuth.headers);
   }
 
-  return jsonRpcError(id, -32601, `Method not found: ${method}`);
+  return jsonRpcError(id, -32601, `Method not found: ${method}`, 400);
 }
