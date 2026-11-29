@@ -70,7 +70,7 @@ export function Navbar({ activePage }: { activePage?: string }) {
                 <Link
                   href="/admin"
                   aria-label="Admin Dashboard"
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 hover:bg-amber-500/25 text-xs font-semibold transition-colors whitespace-nowrap"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300 hover:bg-amber-500/25 text-xs font-semibold transition-colors whitespace-nowrap"
                 >
                   <ShieldCheck className="h-3.5 w-3.5 sm:hidden" />
                   <span className="hidden sm:inline">Admin</span>
