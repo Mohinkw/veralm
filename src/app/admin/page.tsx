@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { ArrowUpRight, Sparkles } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useAccount } from '@/lib/account-context';
 import { Button } from '@/components/ui/button';
@@ -9,11 +10,13 @@ import { AdminHeader } from '@/components/admin-header';
 
 type Article = { id: string; version: number; title: string; content: string; author_name: string; category_name: string | null; submitted_at: string; word_count: number | null };
 type Stats = { total_articles: number; pending_review: number; approved: number; rejected: number };
+type Bounty = { topic: string; count: number; lastAskedAt: string | null };
 
 export default function AdminDashboard() {
   const { user, isLoading: authLoading } = useAccount();
   const [queue, setQueue] = useState<Article[]>([]);
   const [stats, setStats] = useState<Stats | null>(null);
+  const [bounties, setBounties] = useState<Bounty[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -31,12 +34,17 @@ export default function AdminDashboard() {
 
   const refresh = useCallback(async () => {
     try {
-      const [queueData, statsData] = await Promise.all([request('/api/admin/articles/queue'), request('/api/admin/stats')]);
+      const [queueData, statsData, bountyData] = await Promise.all([
+        request('/api/admin/articles/queue'),
+        request('/api/admin/stats'),
+        request('/api/creators/bounties').catch(() => ({ bounties: [] })),
+      ]);
       setQueue(queueData.articles);
       setStats(statsData.stats);
+      setBounties(Array.isArray(bountyData?.bounties) ? bountyData.bounties : []);
       setError(null);
     } catch (err) {
-      setQueue([]); setStats(null);
+      setQueue([]); setStats(null); setBounties([]);
       setError(err instanceof Error ? err.message : 'Unable to load review queue.');
     } finally { setLoading(false); }
   }, [request]);
@@ -87,6 +95,42 @@ export default function AdminDashboard() {
         </div>
       </div>}
     </section>)}
+
+    {!loading && !error && (
+      <section className="border border-primary/20 rounded-xl p-5 space-y-3 bg-card shadow-sm">
+        <div>
+          <h2 className="text-lg font-bold flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-primary" />
+            Open Knowledge Bounties (Unanswered Queries)
+          </h2>
+          <p className="text-xs text-muted-foreground">
+            Real user questions from the last 30 days with no Knowledge Vault coverage yet (admin-only).
+          </p>
+        </div>
+        {bounties.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No unanswered knowledge queries in the last 30 days.</p>
+        ) : (
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {bounties.map((b) => (
+              <div key={b.topic} className="p-3.5 rounded-xl border border-border bg-background/70 flex flex-col justify-between gap-2">
+                <div>
+                  <div className="text-xs font-semibold text-foreground line-clamp-2">{b.topic}</div>
+                  <div className="text-[11px] text-muted-foreground mt-1">
+                    {b.count} unanswered {b.count === 1 ? 'query' : 'queries'} (30d)
+                  </div>
+                </div>
+                <Link
+                  href={`/creators/articles/new?topic=${encodeURIComponent(b.topic)}`}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
+                >
+                  Claim &amp; Write Answer <ArrowUpRight className="h-3.5 w-3.5" />
+                </Link>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    )}
     </main>
   </div>;
 }
