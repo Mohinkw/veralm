@@ -17,9 +17,9 @@ import {
   ArrowRight,
   BookOpen,
 } from 'lucide-react';
-import { asc, eq, sql } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import { db } from '@/db/client';
-import { articles, categories } from '@/db/schema';
+import { categories } from '@/db/schema';
 import { Navbar } from '@/components/navbar';
 
 export const dynamic = 'force-dynamic';
@@ -108,12 +108,9 @@ export default async function CategoriesPage() {
       name: categories.name,
       slug: categories.slug,
       description: categories.description,
-      articleCount: sql<number>`COUNT(${articles.id}) FILTER (WHERE ${articles.status} = 'approved')::int`,
     })
     .from(categories)
-    .leftJoin(articles, eq(articles.categoryId, categories.id))
     .where(eq(categories.isActive, true))
-    .groupBy(categories.id, categories.name, categories.slug, categories.description, categories.sortOrder)
     .orderBy(asc(categories.sortOrder), asc(categories.name));
 
   return (
@@ -146,28 +143,16 @@ export default async function CategoriesPage() {
               const sampleQuestions = SAMPLE_QUERIES_BY_SLUG[category.slug] || [
                 `Latest verified research and best practices in ${category.name}`,
               ];
-              const count = Number(category.articleCount || 0);
               return (
                 <div
                   key={category.slug}
                   className="min-w-0 bg-card border border-border rounded-2xl p-5 sm:p-6 shadow-sm hover:border-primary/50 transition-all flex flex-col justify-between"
                 >
                   <div className="min-w-0">
-                    <div className="flex items-center justify-between gap-2 mb-4">
+                    <div className="flex items-center gap-2 mb-4">
                       <div className="p-3 rounded-xl bg-primary/10 text-primary shrink-0">
                         <Icon className="h-6 w-6" />
                       </div>
-                      <span
-                        className={`text-xs font-medium px-2.5 py-1 rounded-full whitespace-nowrap ${
-                          count > 0
-                            ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                            : 'bg-muted text-muted-foreground'
-                        }`}
-                      >
-                        {count > 0
-                          ? `${count} Verified ${count === 1 ? 'Article' : 'Articles'}`
-                          : 'Seeking Founding Contributors'}
-                      </span>
                     </div>
 
                     <h2 className="text-xl font-bold mb-2">
