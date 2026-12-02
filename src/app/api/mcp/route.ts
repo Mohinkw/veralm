@@ -1,11 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { eq } from 'drizzle-orm';
-import { db, executeRawSQL } from '@/db/client';
-import { categories, searchQueries } from '@/db/schema';
+import { db } from '@/db/client';
+import { categories } from '@/db/schema';
 import { authenticateAndMeterApiKey } from '@/lib/api-key-auth';
+import { recordQueryAndAttribution } from '@/lib/services/attribution';
 import { searchKnowledgeBase } from '@/lib/services/search';
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const MCP_TOOLS = [
   {
@@ -120,41 +119,24 @@ export async function POST(request: NextRequest) {
       });
       const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://veralm.com';
 
-      // Log attribution so creators earn royalties from MCP tool calls
-      try {
-        const realRows = vaultResults.filter((r) => UUID_RE.test(r.article_id));
-        const [savedQuery] = await db
-          .insert(searchQueries)
-          .values({
-            userId: keyAuth.userId,
-            sessionId: `mcp:${keyAuth.keyPrefix}`,
-            queryText: query,
-            modelUsed: 'mcp-server-v1',
-            articlesCited: realRows.map((r) => r.article_id),
-            latencyMs: Date.now() - startMs,
-            revenuePeriod: new Date().toISOString().slice(0, 7),
-          })
-          .returning({ id: searchQueries.id });
-
-        if (savedQuery && realRows.length > 0) {
-          const share = 1 / realRows.length;
-          for (let idx = 0; idx < realRows.length; idx++) {
-            const row = realRows[idx];
-            await executeRawSQL(
-              `WITH target AS (SELECT creator_id FROM articles WHERE id = $2::uuid)
-               INSERT INTO article_usage_events (
-                 query_id, article_id, creator_id, retrieval_rank,
-                 relevance_score, contribution_weight, was_cited
-               )
-               SELECT $1::uuid, $2::uuid, creator_id, $3, $4, $5, true
-               FROM target`,
-              [savedQuery.id, row.article_id, idx + 1, row.similarity ?? 0.5, share]
-            );
-          }
-        }
-      } catch (attrErr) {
-        console.error('[MCP] Attribution log error:', attrErr);
-      }
+      // Log transactional attribution using verified live schema columns
+      const share = vaultResults.length > 0 ? 1 / vaultResults.length : 0;
+      await recordQueryAndAttribution({
+        sessionId: `mcp:${keyAuth.keyPrefix}`,
+        userId: keyAuth.userId,
+        queryText: query,
+        latencyMs: Date.now() - startMs,
+        modelUsed: 'mcp-server-v1',
+        wasCached: false,
+        subscriptionQuery: keyAuth.plan === 'pro',
+        rows: vaultResults.map((row, idx) => ({
+          row,
+          retrievalRank: idx + 1,
+          wasCited: true,
+          wasPrimarySource: idx === 0,
+          contributionWeight: share,
+        })),
+      });
 
       const formatted = vaultResults.map((r, i) => ({
         index: i + 1,

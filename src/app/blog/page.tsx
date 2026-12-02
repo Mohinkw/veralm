@@ -7,6 +7,7 @@ export const metadata = {
   title: 'Blog & Release Notes',
   description:
     'Platform updates, release notes, and knowledge economy insights from the VeraLM team.',
+  alternates: { canonical: '/blog' },
 };
 
 export default function BlogPage() {

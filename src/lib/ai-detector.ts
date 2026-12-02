@@ -11,6 +11,7 @@ export interface ContentAuditResult {
   compositeQualityScore: number; // 0 - 100
   originalityScore: number;      // 0 - 100
   aiProbabilityScore: number;    // 0 - 100
+  llmEvaluated: boolean;
   verdict: 'approved' | 'review_required' | 'revision_requested';
   summary: string;
   heuristicReport: HeuristicQualityReport;
@@ -37,8 +38,26 @@ function escapeXmlTagContent(text: string): string {
     .replace(/<\/submission_content>/gi, '&lt;/submission_content&gt;');
 }
 
+/**
+ * Samples beginning, middle, and ending sections so long articles cannot hide
+ * unedited AI text or prompt injections past a small head prefix.
+ */
+function buildStratifiedAuditSample(content: string, maxTotalChars = 12000): string {
+  if (content.length <= maxTotalChars) return content;
+  const partLen = Math.floor(maxTotalChars / 3);
+  const midStart = Math.max(0, Math.floor((content.length - partLen) / 2));
+  const endStart = Math.max(0, content.length - partLen);
+  return [
+    '[SECTION: OPENING]',
+    content.slice(0, partLen),
+    '\n[SECTION: MIDDLE]',
+    content.slice(midStart, midStart + partLen),
+    '\n[SECTION: CONCLUSION]',
+    content.slice(endStart),
+  ].join('\n');
+}
+
 function calculateSentenceBurstiness(content: string): { burstinessScore: number; flaggedSignals: string[] } {
-  // Support Latin punctuation + Bengali Dari (।, \u0964) and Arabic punctuation
   const sentences = content
     .split(/[.!?।\u0964؟]+(?:\s+|$)/)
     .map((s) => s.trim().split(/\s+/).filter(Boolean).length)
@@ -67,7 +86,7 @@ function calculateSentenceBurstiness(content: string): { burstinessScore: number
   }
 
   if (patternHits >= 2) {
-    flaggedSignals.push(`Detected ${patternHits} common AI transitional cliché phrases`);
+    flaggedSignals.push(`Detected ${patternHits} common AI transitional cliche phrases`);
   }
 
   let heuristicAiProb = 10;
@@ -90,13 +109,14 @@ export async function auditArticleSubmission(
   const geminiKeys = getGeminiKeys();
 
   let llmQuality = heuristicReport.heuristicQualityScore;
-  let llmOriginality = 85;
+  let llmOriginality = heuristicReport.heuristicQualityScore;
   let llmAiProb = burstinessScore;
-  let summary = 'Automated deterministic audit completed.';
+  let llmEvaluated = false;
+  let summary = 'Heuristic pre-check completed; awaiting verified editorial audit.';
 
   if (geminiKeys.length > 0) {
     const safeTitle = escapeXmlTagContent(title.slice(0, 300));
-    const safeSample = escapeXmlTagContent(content.slice(0, 4500));
+    const safeSample = escapeXmlTagContent(buildStratifiedAuditSample(content, 12000));
 
     for (const key of geminiKeys) {
       try {
@@ -135,15 +155,19 @@ Respond ONLY with JSON:
         const res = await model.generateContent(auditPrompt);
         const data = JSON.parse(res.response.text());
 
-        if (typeof data.compositeQualityScore === 'number' && Number.isFinite(data.compositeQualityScore)) {
-          llmQuality = Math.min(100, Math.max(0, Math.round(data.compositeQualityScore)));
+        const qOk = typeof data.compositeQualityScore === 'number' && Number.isFinite(data.compositeQualityScore);
+        const oOk = typeof data.originalityScore === 'number' && Number.isFinite(data.originalityScore);
+        const aOk = typeof data.aiProbabilityScore === 'number' && Number.isFinite(data.aiProbabilityScore);
+
+        if (!qOk || !oOk || !aOk) {
+          throw new Error('Incomplete numeric scores returned from LLM auditor');
         }
-        if (typeof data.originalityScore === 'number' && Number.isFinite(data.originalityScore)) {
-          llmOriginality = Math.min(100, Math.max(0, Math.round(data.originalityScore)));
-        }
-        if (typeof data.aiProbabilityScore === 'number' && Number.isFinite(data.aiProbabilityScore)) {
-          llmAiProb = Math.min(100, Math.max(0, Math.round(data.aiProbabilityScore)));
-        }
+
+        llmQuality = Math.min(100, Math.max(0, Math.round(data.compositeQualityScore)));
+        llmOriginality = Math.min(100, Math.max(0, Math.round(data.originalityScore)));
+        llmAiProb = Math.min(100, Math.max(0, Math.round(data.aiProbabilityScore)));
+        llmEvaluated = true;
+
         if (typeof data.evaluationSummary === 'string' && data.evaluationSummary.trim()) {
           summary = data.evaluationSummary.slice(0, 500);
         }
@@ -164,11 +188,15 @@ Respond ONLY with JSON:
   const finalAiProb = Math.round(llmAiProb * 0.7 + burstinessScore * 0.3);
   const finalOriginality = Math.round(llmOriginality);
 
-  let verdict: 'approved' | 'review_required' | 'revision_requested' = 'approved';
+  let verdict: 'approved' | 'review_required' | 'revision_requested' = 'review_required';
 
   if (!heuristicReport.passed || finalQuality < 50 || finalAiProb > 85) {
     verdict = 'revision_requested';
-  } else if (finalQuality < 70 || finalAiProb > 75) {
+  } else if (!llmEvaluated) {
+    // Fail closed: never auto-approve without a completed editorial LLM evaluation
+    verdict = 'review_required';
+    flaggedSignals.push('Automated editorial LLM evaluation unavailable; routed to human review queue.');
+  } else if (finalQuality < 70 || finalAiProb > 75 || finalOriginality < 60) {
     verdict = 'review_required';
   } else {
     verdict = 'approved';
@@ -178,6 +206,7 @@ Respond ONLY with JSON:
     compositeQualityScore: finalQuality,
     originalityScore: finalOriginality,
     aiProbabilityScore: finalAiProb,
+    llmEvaluated,
     verdict,
     summary,
     heuristicReport,

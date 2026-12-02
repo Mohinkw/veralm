@@ -4,6 +4,7 @@ import '@/styles/globals.css';
 import { ThemeProvider } from '@/components/theme-provider';
 import { AccountProvider } from '@/lib/account-context';
 import { AdSenseScript } from '@/components/adsense-script';
+import { CookieConsentBanner } from '@/components/cookie-consent';
 import { DeferredAnalytics } from '@/components/third-party-scripts';
 import { getSiteUrl, safeJsonLd } from '@/lib/utils';
 
@@ -157,6 +158,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         >
           <AccountProvider>
             {children}
+            <CookieConsentBanner />
             <AdSenseScript clientId={adsenseClientId} />
           </AccountProvider>
         </ThemeProvider>

@@ -19,7 +19,7 @@ import {
   ShieldCheck,
   LogIn,
 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { buttonVariants } from '@/components/ui/button';
 import { CreatorHeader } from '@/components/creator-header';
 import { formatCurrency, formatRelativeTime } from '@/lib/utils';
 import { useAccount } from '@/lib/account-context';
@@ -152,11 +152,9 @@ export default function CreatorDashboardPage() {
           {!authLoading && !user.isLoggedIn && (
             <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-400 text-sm flex flex-wrap items-center justify-between gap-3">
               <span>Sign in to submit articles, track live citations, and manage creator payouts.</span>
-              <Link href="/login">
-                <Button size="sm" variant="outline" className="gap-1.5">
-                  <LogIn className="h-3.5 w-3.5" />
-                  Sign In
-                </Button>
+              <Link href="/login" className={buttonVariants({ size: 'sm', variant: 'outline', className: 'gap-1.5' })}>
+                <LogIn className="h-3.5 w-3.5" />
+                Sign In
               </Link>
             </div>
           )}
@@ -172,11 +170,9 @@ export default function CreatorDashboardPage() {
                 <AlertCircle className="h-4 w-4 shrink-0" />
                 <span>You are currently browsing as a guest. Sign in to link articles and earnings to your account.</span>
               </div>
-              <Link href="/login">
-                <Button size="sm" variant="outline" className="gap-1.5 shrink-0">
-                  <LogIn className="h-3.5 w-3.5" />
-                  Sign In
-                </Button>
+              <Link href="/login" className={buttonVariants({ size: 'sm', variant: 'outline', className: 'gap-1.5 shrink-0' })}>
+                <LogIn className="h-3.5 w-3.5" />
+                Sign In
               </Link>
             </div>
           )}
@@ -352,11 +348,9 @@ export default function CreatorDashboardPage() {
                       Share your verified expertise in technology, science, finance, or business to earn continuous royalties.
                     </p>
                   </div>
-                  <Link href="/creators/articles/new" className="block">
-                    <Button size="sm" className="w-full gap-2">
-                      <Plus className="h-4 w-4" />
-                      Submit Your First Article
-                    </Button>
+                  <Link href="/creators/articles/new" className={buttonVariants({ size: 'sm', className: 'w-full gap-2' })}>
+                    <Plus className="h-4 w-4" />
+                    Submit Your First Article
                   </Link>
                 </div>
               ) : (
@@ -388,11 +382,9 @@ export default function CreatorDashboardPage() {
                       </div>
                     </Link>
                   ))}
-                  <Link href="/creators/articles/new" className="block mt-4">
-                    <Button variant="outline" className="w-full gap-2 border-dashed py-5">
-                      <Plus className="h-4 w-4" />
-                      Submit New Article to Vault
-                    </Button>
+                  <Link href="/creators/articles/new" className={buttonVariants({ variant: 'outline', className: 'w-full gap-2 border-dashed py-5 mt-4' })}>
+                    <Plus className="h-4 w-4" />
+                    Submit New Article to Vault
                   </Link>
                 </div>
               )}

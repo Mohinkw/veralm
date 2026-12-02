@@ -2,11 +2,14 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import { BookOpen, ExternalLink, ShieldCheck, Sparkles } from 'lucide-react';
-import { executeRawSQL } from '@/db/client';
+import { and, eq, inArray } from 'drizzle-orm';
+import { db, executeRawSQL } from '@/db/client';
+import { articles as articlesTable } from '@/db/schema';
 import { createCitationToken } from '@/lib/citation-token';
 import { Navbar } from '@/components/navbar';
 import { MarkdownRenderer } from '@/components/markdown-renderer';
-import { Button } from '@/components/ui/button';
+import { buttonVariants } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import type { SearchArticleUsed, SearchCitation } from '@/types';
 
 export const dynamic = 'force-dynamic';
@@ -48,27 +51,53 @@ export default async function SharedAnswerPage({ params }: Props) {
   const rawCitations: SearchCitation[] = Array.isArray(row.citations_json) ? row.citations_json : [];
   const rawArticles: SearchArticleUsed[] = Array.isArray(row.articles_json) ? row.articles_json : [];
 
-  // Mint fresh citation tokens for visitors arriving via a shared link
-  const citations = rawCitations.map((c, idx) => {
-    const artSlug = c.slug || c.article_id;
-    const tok = createCitationToken(artSlug, slug);
-    const anchor = typeof c.chunk_index === 'number' ? `#passage-${c.chunk_index}` : '';
-    return {
-      ...c,
-      index: c.index || idx + 1,
-      url: `/articles/${artSlug}?token=${tok}${anchor}`,
-    };
-  });
+  const referencedIds = Array.from(
+    new Set([
+      ...rawCitations.map((c) => c.article_id).filter(Boolean),
+      ...rawArticles.map((a) => a.article_id).filter(Boolean),
+    ])
+  );
 
-  const articles = rawArticles.map((a) => {
-    const artSlug = a.slug || a.article_id;
-    const tok = createCitationToken(artSlug, slug);
-    const anchor = typeof a.chunk_index === 'number' ? `#passage-${a.chunk_index}` : '';
-    return {
-      ...a,
-      url: `/articles/${artSlug}?token=${tok}${anchor}`,
-    };
-  });
+  // Only mint citation tokens for articles that are still currently approved & active
+  const activeArticleRows =
+    referencedIds.length > 0
+      ? await db
+          .select({ id: articlesTable.id, slug: articlesTable.slug })
+          .from(articlesTable)
+          .where(
+            and(
+              inArray(articlesTable.id, referencedIds),
+              eq(articlesTable.status, 'approved'),
+              eq(articlesTable.licensingStatus, 'active')
+            )
+          )
+      : [];
+  const activeMap = new Map(activeArticleRows.map((a) => [a.id, a.slug]));
+
+  const citations = rawCitations
+    .filter((c) => activeMap.has(c.article_id))
+    .map((c, idx) => {
+      const artSlug = activeMap.get(c.article_id) || c.slug || c.article_id;
+      const tok = createCitationToken(artSlug, slug);
+      const anchor = typeof c.chunk_index === 'number' ? `#passage-${c.chunk_index}` : '';
+      return {
+        ...c,
+        index: c.index || idx + 1,
+        url: `/articles/${artSlug}?token=${tok}${anchor}`,
+      };
+    });
+
+  const articles = rawArticles
+    .filter((a) => activeMap.has(a.article_id))
+    .map((a) => {
+      const artSlug = activeMap.get(a.article_id) || a.slug || a.article_id;
+      const tok = createCitationToken(artSlug, slug);
+      const anchor = typeof a.chunk_index === 'number' ? `#passage-${a.chunk_index}` : '';
+      return {
+        ...a,
+        url: `/articles/${artSlug}?token=${tok}${anchor}`,
+      };
+    });
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col overflow-x-hidden">
@@ -109,11 +138,12 @@ export default async function SharedAnswerPage({ params }: Props) {
                         By {art.author_name}
                       </p>
                     </div>
-                    <Link href={art.url} className="shrink-0">
-                      <Button size="sm" variant="outline" className="gap-1.5 text-xs">
-                        Read Full Article
-                        <ExternalLink className="h-3 w-3" />
-                      </Button>
+                    <Link
+                      href={art.url}
+                      className={cn(buttonVariants({ size: 'sm', variant: 'outline' }), 'shrink-0 gap-1.5 text-xs')}
+                    >
+                      Read Full Article
+                      <ExternalLink className="h-3 w-3" />
                     </Link>
                   </div>
                 ))}
@@ -125,11 +155,12 @@ export default async function SharedAnswerPage({ params }: Props) {
             <p className="text-xs text-muted-foreground">
               Powered by human-verified knowledge with up to 90% net creator royalties.
             </p>
-            <Link href={`/?q=${encodeURIComponent(row.query_text)}`}>
-              <Button size="sm" className="gap-1.5">
-                <Sparkles className="h-3.5 w-3.5" />
-                Ask Follow-up in VeraLM
-              </Button>
+            <Link
+              href={`/?q=${encodeURIComponent(row.query_text)}`}
+              className={cn(buttonVariants({ size: 'sm' }), 'gap-1.5')}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              Ask Follow-up in VeraLM
             </Link>
           </div>
         </div>

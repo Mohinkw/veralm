@@ -58,6 +58,7 @@ interface SearchResponse {
   latency_ms: number;
   was_cached: boolean;
   query_id: string;
+  feedback_token?: string;
 }
 interface Message {
   id: string;
@@ -137,6 +138,15 @@ export default function AIChatPage() {
   const [focusPills, setFocusPills] = useState<Array<{ slug: string | null; label: string }>>(DEFAULT_FOCUS_PILLS);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
+  const [isMobileViewport, setIsMobileViewport] = useState(false);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 1023px)');
+    const sync = () => setIsMobileViewport(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
 
   // Dynamically load Focus Pills for categories that have >= 1 approved article
   useEffect(() => {
@@ -475,14 +485,24 @@ export default function AIChatPage() {
     setCurrentId(c.id);
   };
 
-  const sendFeedback = async (queryId: string | undefined, msgId: string, rating: 1 | -1) => {
+  const sendFeedback = async (
+    queryId: string | undefined,
+    feedbackToken: string | undefined,
+    msgId: string,
+    rating: 1 | -1
+  ) => {
     setMessages(prev => prev.map(m => (m.id === msgId ? { ...m, feedback: rating } : m)));
-    if (!queryId) return;
+    if (!queryId || !feedbackToken) return;
     try {
       await fetch('/api/search/feedback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query_id: queryId, session_id: sessionId, rating }),
+        body: JSON.stringify({
+          query_id: queryId,
+          session_id: sessionId,
+          feedback_token: feedbackToken,
+          rating,
+        }),
       });
     } catch { }
   };
@@ -501,21 +521,21 @@ export default function AIChatPage() {
       prev.map(m => (m.id === msgId ? { ...m, sourcesOpen: !m.sourcesOpen } : m))
     );
 
-  const shareAnswer = async (msg: Message, msgIndex: number) => {
-    const prevUser = messages
-      .slice(0, msgIndex)
-      .reverse()
-      .find((m) => m.role === 'user');
-    const qText = prevUser?.content || 'VeraLM Verified Answer';
+  const shareAnswer = async (msg: Message) => {
+    if (!msg.response?.query_id) return;
     try {
+      const { supabase } = await import('@/lib/supabase');
+      const { data: { session } } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+      const token = session?.access_token;
       const res = await fetch('/api/share', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({
-          query: qText,
-          answer: msg.content,
-          citations: msg.response?.citations || [],
-          articles_used: msg.response?.articles_used || [],
+          query_id: msg.response.query_id,
+          session_id: sessionId,
         }),
       });
       const data = await res.json();
@@ -550,6 +570,8 @@ export default function AIChatPage() {
 
       {/* ════════════ SIDEBAR ════════════ */}
       <aside
+        aria-hidden={isMobileViewport && !mobileSidebarOpen ? true : undefined}
+        inert={isMobileViewport && !mobileSidebarOpen ? true : undefined}
         className={cn(
           'flex flex-col shrink-0 transition-transform duration-200 border-r border-border',
           'bg-card dark:bg-[#171717]',
@@ -946,7 +968,7 @@ export default function AIChatPage() {
                   VeraLM AI Model
                 </h1>
                 <p className="text-sm text-muted-foreground max-w-md mx-auto">
-                  Trained and grounded directly on verified human creator publications. Pure model intelligence with zero hallucinations.
+                  Grounded directly on verified human creator publications with inline source citations and abstention when evidence is missing.
                 </p>
               </div>
 
@@ -1133,30 +1155,39 @@ export default function AIChatPage() {
                                   <span>{msg.copied ? 'Copied' : 'Copy'}</span>
                                 </button>
 
-                                <button
-                                  type="button"
-                                  onClick={() => shareAnswer(msg, msgIndex)}
-                                  aria-label="Share verified answer"
-                                  className={cn(
-                                    'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs transition-colors',
-                                    sharedMap[msg.id]
-                                      ? 'text-primary font-medium'
-                                      : 'text-muted-foreground hover:bg-accent hover:text-foreground'
-                                  )}
-                                >
-                                  {sharedMap[msg.id] ? (
-                                    <Check className="h-3.5 w-3.5" />
-                                  ) : (
-                                    <Share2 className="h-3.5 w-3.5" />
-                                  )}
-                                  <span>{sharedMap[msg.id] ? 'Link copied!' : 'Share'}</span>
-                                </button>
+                                {msg.response?.query_id && (
+                                  <button
+                                    type="button"
+                                    onClick={() => shareAnswer(msg)}
+                                    aria-label="Share verified answer"
+                                    className={cn(
+                                      'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs transition-colors',
+                                      sharedMap[msg.id]
+                                        ? 'text-primary font-medium'
+                                        : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+                                    )}
+                                  >
+                                    {sharedMap[msg.id] ? (
+                                      <Check className="h-3.5 w-3.5" />
+                                    ) : (
+                                      <Share2 className="h-3.5 w-3.5" />
+                                    )}
+                                    <span>{sharedMap[msg.id] ? 'Link copied!' : 'Share'}</span>
+                                  </button>
+                                )}
 
                                 {msg.response && (
                                   <>
                                     <button
                                       type="button"
-                                      onClick={() => sendFeedback(msg.response!.query_id, msg.id, 1)}
+                                      onClick={() =>
+                                        sendFeedback(
+                                          msg.response!.query_id,
+                                          msg.response!.feedback_token,
+                                          msg.id,
+                                          1
+                                        )
+                                      }
                                       className={cn(
                                         'p-1.5 rounded-lg text-xs transition-colors',
                                         msg.feedback === 1
@@ -1170,7 +1201,14 @@ export default function AIChatPage() {
                                     </button>
                                     <button
                                       type="button"
-                                      onClick={() => sendFeedback(msg.response!.query_id, msg.id, -1)}
+                                      onClick={() =>
+                                        sendFeedback(
+                                          msg.response!.query_id,
+                                          msg.response!.feedback_token,
+                                          msg.id,
+                                          -1
+                                        )
+                                      }
                                       className={cn(
                                         'p-1.5 rounded-lg text-xs transition-colors',
                                         msg.feedback === -1

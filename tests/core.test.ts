@@ -80,27 +80,28 @@ test('calculateRevenueDistribution deducts proportional server cost and 10% plat
         minimumPayout: 50,
       },
     ],
-    40 // $40 total server cost: $30 to a1 (75%), $10 to a2 (25%)
+    40 // $40 total server cost allocated proportionally by gross revenue (120/140 vs 20/140)
   );
 
   assert.equal(result.creatorPoolPct, 90);
   assert.equal(result.totalGrossAdRevenue, 140);
   assert.equal(result.totalServerCost, 40);
 
-  // a1: (120 - 30) * 0.90 = 81.00, fee = 9.00
-  assert.equal(result.posts[0].allocatedServerCost, 30);
-  assert.equal(result.posts[0].platformFee, 9);
-  assert.equal(result.posts[0].creatorNetEarnings, 81);
+  // NetDistributablePool = 140 - 40 = 100 -> CreatorPool = 90, PlatformFee = 10
+  // a1 (120/140 = 6/7): cost = 34.2857, fee = 8.5714, net = 77.1429
+  assert.equal(result.posts[0].allocatedServerCost, 34.2857);
+  assert.equal(result.posts[0].platformFee, 8.5714);
+  assert.equal(result.posts[0].creatorNetEarnings, 77.1429);
 
-  // a2: (20 - 10) * 0.90 = 9.00, fee = 1.00
-  assert.equal(result.posts[1].allocatedServerCost, 10);
-  assert.equal(result.posts[1].platformFee, 1);
-  assert.equal(result.posts[1].creatorNetEarnings, 9);
+  // a2 (20/140 = 1/7): cost = 5.7143, fee = 1.4286, net = 12.8571
+  assert.equal(result.posts[1].allocatedServerCost, 5.7143);
+  assert.equal(result.posts[1].platformFee, 1.4286);
+  assert.equal(result.posts[1].creatorNetEarnings, 12.8571);
 
   assert.equal(result.totalCreatorPool, 90);
   assert.equal(result.totalPlatformFee, 10);
-  assert.equal(result.creators[0].status, 'confirmed');       // $81 >= $50
-  assert.equal(result.creators[1].status, 'below_threshold'); // $9 < $50
+  assert.equal(result.creators[0].status, 'confirmed');       // $77.14 >= $50
+  assert.equal(result.creators[1].status, 'below_threshold'); // $12.86 < $50
 });
 
 test('citation-token blocks static bypasses and detects external search engine referers', () => {

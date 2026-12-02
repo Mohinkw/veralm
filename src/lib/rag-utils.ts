@@ -246,24 +246,24 @@ export function isEligibleKnowledgeBounty(topic: string): boolean {
 }
 
 const INSUFFICIENT_SOURCES_RE =
-  /do(?:es)? not contain|don't contain|do(?:es)? not mention|doesn't cover|not (?:covered|mentioned|found|available) in|no (?:relevant )?information|couldn't locate|cannot answer/i;
+  /do(?:es)? not contain|don't contain|do(?:es)? not mention|doesn't cover|don't cover|doesn't address|don't have enough|not (?:covered|mentioned|found|available|supported) in|no (?:relevant |verified )?(?:information|sources?|evidence)|couldn't (?:locate|find)|cannot (?:answer|verify)|unable to (?:find|verify)|insufficient (?:evidence|information|sources?)|beyond the scope of|outside the scope/i;
 
 /**
  * Keeps only sources actually cited in the answer and renumbers inline [n] sequentially (1..k).
- * Drops all sources if the answer indicates the sources do not cover the question.
- * If the answer used the vault without printing [1], preserves the primary source [1].
+ * Never fabricates [1] when the answer has no verified inline citations or expresses insufficient sources.
+ * Strips any out-of-range or orphaned [n] markers when rows are dropped.
  */
 export function filterAndRenumberCitedSources<T>(
   answer: string,
   rows: T[]
 ): { answer: string; rows: T[] } {
-  if (!rows.length) return { answer, rows: [] };
+  if (!rows.length) {
+    return { answer: answer.replace(/\[(\d{1,2})\]/g, '').replace(/[ \t]{2,}/g, ' ').trim(), rows: [] };
+  }
   const citedSet = extractCitedIndices(answer, rows.length);
-  if (citedSet.size === 0) {
-    if (INSUFFICIENT_SOURCES_RE.test(answer)) {
-      return { answer, rows: [] };
-    }
-    return { answer: `${answer.trimEnd()} [1]`, rows: [rows[0]] };
+  if (citedSet.size === 0 || INSUFFICIENT_SOURCES_RE.test(answer)) {
+    const cleaned = answer.replace(/\[(\d{1,2})\]/g, '').replace(/[ \t]{2,}/g, ' ').trim();
+    return { answer: cleaned, rows: [] };
   }
 
   const orderedOld = Array.from(citedSet).sort((a, b) => a - b);
@@ -274,10 +274,14 @@ export function filterAndRenumberCitedSources<T>(
     keptRows.push(rows[oldIdx - 1]);
   });
 
-  const renumbered = answer.replace(/\[(\d{1,2})\]/g, (full, numStr) => {
-    const mapped = oldToNew.get(Number(numStr));
-    return mapped ? `[${mapped}]` : full;
-  });
+  const renumbered = answer
+    .replace(/\[(\d{1,2})\]/g, (_full, numStr) => {
+      const mapped = oldToNew.get(Number(numStr));
+      return mapped ? `[${mapped}]` : '';
+    })
+    .replace(/ +([.,;:!?])/g, '$1')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
 
   return { answer: renumbered, rows: keptRows };
 }

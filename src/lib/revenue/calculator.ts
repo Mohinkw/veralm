@@ -54,9 +54,10 @@ function round4(n: number): number {
 }
 
 /**
- * Distribute post-level ad revenue to creators after deducting:
- * 1) proportional monthly server/infrastructure costs (based on post views), and
- * 2) the 10% VeraLM platform fee.
+ * Distributes period revenue strictly from the net distributable pool:
+ *   NetDistributablePool = MAX(0, GrossAd + Subscription + API - InfrastructureCosts)
+ *   CreatorPool = (1 - platformFeeRate) * NetDistributablePool
+ * Total creator payouts and platform fees never exceed NetDistributablePool.
  */
 export function calculateRevenueDistribution(
   posts: PostRevenueInput[],
@@ -77,27 +78,16 @@ export function calculateRevenueDistribution(
     Math.max(0, (options?.subscriptionRevenueUsd ?? 0) + (options?.apiRevenueUsd ?? 0))
   );
 
-  // Split infrastructure cost proportionally between ad revenue and citation revenue pools
   const combinedGross = totalGrossAdRevenue + totalSubscriptionApiRevenue;
-  const adServerCostPool =
-    totalSubscriptionApiRevenue <= 0
-      ? safeServerCost
-      : combinedGross > 0
-        ? safeServerCost * (totalGrossAdRevenue / combinedGross)
-        : safeServerCost;
-  const citationServerCostPool = Math.max(0, safeServerCost - adServerCostPool);
+  const netDistributablePool = Math.max(0, combinedGross - safeServerCost);
+  const targetCreatorPool = netDistributablePool * creatorRate;
+  const targetPlatformFee = netDistributablePool * clampedFeeRate;
 
-  const postAllocations: PostRevenueAllocation[] = posts.map((post) => {
+  // Compute each post's gross contribution weight (ad + citation share)
+  const postGrossEntries = posts.map((post) => {
     const views = Math.max(0, post.views);
-    const gross = Math.max(0, post.grossAdRevenue);
+    const grossAd = Math.max(0, post.grossAdRevenue);
     const citations = Math.max(0, post.queryContributions ?? 0);
-
-    // Allocate ad-pool server cost proportionally by traffic
-    const viewShare =
-      totalViews > 0 ? views / totalViews : posts.length > 0 ? 1 / posts.length : 0;
-    const allocatedAdServer = adServerCostPool * viewShare;
-
-    // Allocate Pro subscription + API grounding pool proportionally by AI citations
     const citationShare =
       totalCitations > 0
         ? citations / totalCitations
@@ -105,21 +95,30 @@ export function calculateRevenueDistribution(
           ? 1 / posts.length
           : 0;
     const grossCitationRevenue = totalSubscriptionApiRevenue * citationShare;
-    const allocatedCitationServer = citationServerCostPool * citationShare;
+    const postGross = grossAd + grossCitationRevenue;
+    return { post, views, grossAd, citations, grossCitationRevenue, postGross };
+  });
 
-    const allocatedServerCost = allocatedAdServer + allocatedCitationServer;
-    const netAfterServer =
-      Math.max(0, gross - allocatedAdServer) +
-      Math.max(0, grossCitationRevenue - allocatedCitationServer);
-    const platformFee = netAfterServer * clampedFeeRate;
-    const creatorNetEarnings = netAfterServer * creatorRate;
+  const sumPostGross = postGrossEntries.reduce((s, e) => s + e.postGross, 0);
+
+  const postAllocations: PostRevenueAllocation[] = postGrossEntries.map((entry) => {
+    const share =
+      sumPostGross > 0
+        ? entry.postGross / sumPostGross
+        : posts.length > 0
+          ? 1 / posts.length
+          : 0;
+
+    const allocatedServerCost = safeServerCost * share;
+    const platformFee = targetPlatformFee * share;
+    const creatorNetEarnings = targetCreatorPool * share;
 
     return {
-      articleId: post.articleId,
-      creatorId: post.creatorId,
-      views,
-      grossAdRevenue: round4(gross),
-      grossCitationRevenue: round4(grossCitationRevenue),
+      articleId: entry.post.articleId,
+      creatorId: entry.post.creatorId,
+      views: entry.views,
+      grossAdRevenue: round4(entry.grossAd),
+      grossCitationRevenue: round4(entry.grossCitationRevenue),
       allocatedServerCost: round4(allocatedServerCost),
       platformFee: round4(platformFee),
       creatorNetEarnings: round4(creatorNetEarnings),

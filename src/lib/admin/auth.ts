@@ -5,7 +5,10 @@ import { users } from '@/db/schema';
 import { eq } from 'drizzle-orm';
 import { extractClientIp, isRateLimited } from '@/lib/rate-limit';
 
-export async function requireAdmin(request: NextRequest) {
+export async function requireAdmin(
+  request: NextRequest,
+  allowedRoles: ReadonlyArray<'admin' | 'superadmin'> = ['admin', 'superadmin']
+) {
   const ip = extractClientIp(request);
   if (await isRateLimited(`admin:ip:${ip}`, 60)) {
     return { error: NextResponse.json({ error: 'Too many admin requests. Please slow down.' }, { status: 429 }) };
@@ -17,8 +20,16 @@ export async function requireAdmin(request: NextRequest) {
   if (error || !user) return { error: NextResponse.json({ error: 'Invalid session.' }, { status: 401 }) };
   const [account] = await db.select({ id: users.id, role: users.role, isActive: users.isActive })
     .from(users).where(eq(users.id, user.id));
-  if (!account?.isActive || !['admin', 'superadmin'].includes(account.role)) {
+  if (!account?.isActive || !allowedRoles.includes(account.role as 'admin' | 'superadmin')) {
     return { error: NextResponse.json({ error: 'Forbidden.' }, { status: 403 }) };
   }
   return { account };
+}
+
+/**
+ * Finance, payout, and settlement operations require superadmin privilege,
+ * separating editorial moderation ('admin') from financial disbursements ('superadmin').
+ */
+export async function requireFinanceAdmin(request: NextRequest) {
+  return requireAdmin(request, ['superadmin']);
 }

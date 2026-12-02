@@ -132,6 +132,12 @@ export default function AdminRevenuePage() {
 
   const handleSettleBatch = async () => {
     if (pendingPayouts.length === 0) return;
+    const payoutReference = window.prompt('Enter bank/wire/PayPal batch payout reference (min 3 chars):')?.trim();
+    if (!payoutReference || payoutReference.length < 3) {
+      setError('A valid payout reference is required to mark a batch settled.');
+      return;
+    }
+
     setBusy(true);
     setError(null);
     setMessage(null);
@@ -145,6 +151,7 @@ export default function AdminRevenuePage() {
         },
         body: JSON.stringify({
           action: 'mark_batch_settled',
+          payoutReference,
           earningIds: pendingPayouts.map((p) => p.earningId),
         }),
       });

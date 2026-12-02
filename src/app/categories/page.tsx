@@ -28,6 +28,7 @@ export const metadata = {
   title: 'Browse Vault Knowledge Categories',
   description:
     'Explore 13 verified human knowledge domains licensed in the VeraLM private vault across technology, science, finance, law, engineering, and humanities.',
+  alternates: { canonical: '/categories' },
 };
 
 const ICON_BY_SLUG: Record<string, typeof BookOpen> = {

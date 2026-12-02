@@ -17,6 +17,11 @@ const categories = [
   'Business',
   'Science',
   'Education',
+  'Legal & Compliance',
+  'Engineering & Architecture',
+  'Sustainability & Energy',
+  'Career & Leadership',
+  'Real Estate & Housing',
 ];
 
 export default function CreatorApplyPage() {

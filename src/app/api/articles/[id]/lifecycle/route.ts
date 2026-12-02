@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { isValidUuid, parseJsonObject, requireCreator } from '@/lib/auth/request';
-import { deleteArticleEmbeddings, processArticleEmbeddings } from '@/lib/ai';
+import { deleteArticleEmbeddings, invalidateQueryCacheForArticle, processArticleEmbeddings } from '@/lib/ai';
 import { auditArticleSubmission } from '@/lib/ai-detector';
 import { executeRawSQL } from '@/db/client';
 import { isRateLimited } from '@/lib/rate-limit';
@@ -203,7 +203,10 @@ async function handle(request: NextRequest, { params }: Context) {
       );
 
       if (nextStatus === 'approved') {
-        await processArticleEmbeddings(id, nextContent).catch(() => null);
+        await processArticleEmbeddings(id, nextContent, {
+          title: nextTitle,
+          articleVersion: prevVersion + 1,
+        }).catch(() => null);
       } else {
         await deleteArticleEmbeddings(id).catch(() => null);
       }
@@ -211,17 +214,20 @@ async function handle(request: NextRequest, { params }: Context) {
       return NextResponse.json({ ok: true, status: nextStatus });
     }
 
-    // 3. Withdraw approved article (30-day schedule)
+    // 3. Withdraw approved article (48-hour SLA: immediately de-index from search/cache and mark withdrawn)
     if (action !== 'withdraw') {
       return NextResponse.json({ error: 'Invalid action.' }, { status: 400 });
     }
     if (article.withdrawal_effective_at) {
       return NextResponse.json({ effectiveAt: article.withdrawal_effective_at });
     }
-    const effectiveAt = new Date(Date.now() + 30 * 86400_000).toISOString();
+    const effectiveAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
     const { data, error: withdrawErr } = await db
       .from('articles')
-      .update({ withdrawal_effective_at: effectiveAt })
+      .update({
+        withdrawal_effective_at: effectiveAt,
+        licensing_status: 'withdrawn',
+      })
       .eq('id', id)
       .eq('creator_id', creatorId)
       .eq('status', 'approved')
@@ -236,6 +242,8 @@ async function handle(request: NextRequest, { params }: Context) {
         { status: 409 }
       );
     }
+    await deleteArticleEmbeddings(id).catch(() => null);
+    await invalidateQueryCacheForArticle(id).catch(() => null);
     return NextResponse.json({ effectiveAt: data.withdrawal_effective_at });
   }
 

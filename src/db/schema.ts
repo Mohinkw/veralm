@@ -60,6 +60,10 @@ export const users = pgTable('users', {
   subscriptionTier: text('subscription_tier').default('free').notNull(), // 'free' | 'pro'
   proExpiresAt: timestamp('pro_expires_at', { withTimezone: true }),
   stripeCustomerId: text('stripe_customer_id'),
+  billingProvider: text('billing_provider'),
+  providerSubscriptionId: text('provider_subscription_id'),
+  subscriptionStatus: text('subscription_status').default('inactive').notNull(),
+  lastBillingEventAt: timestamp('last_billing_event_at', { withTimezone: true }),
   apiCreditBalanceCents: integer('api_credit_balance_cents').default(0).notNull(),
   isActive: boolean('is_active').default(true).notNull(),
   lastSignIn: timestamp('last_sign_in', { withTimezone: true }),
@@ -191,8 +195,11 @@ export const articles = pgTable('articles', {
   originalityScore: decimal('originality_score', { precision: 5, scale: 2 }),
   aiProbabilityScore: decimal('ai_probability_score', { precision: 5, scale: 2 }),
   licensingStatus: licenseStatusEnum('licensing_status').default('pending').notNull(),
-  licenseType: text('license_type').default('exclusive_ai_search').notNull(),
+  licenseType: text('license_type').default('non_exclusive_ai_search').notNull(),
   licensingAgreementId: uuid('licensing_agreement_id').references(() => licensingAgreements.id),
+  provenanceRole: text('provenance_role').default('original_creator').notNull(),
+  originalPublisher: text('original_publisher'),
+  originalUrl: text('original_url'),
   versionNumber: integer('version_number').default(1).notNull(),
   freshnessStatus: freshnessStatusEnum('freshness_status').default('current').notNull(),
   freshnessCheckedAt: timestamp('freshness_checked_at', { withTimezone: true }),
@@ -235,6 +242,7 @@ export const articleEmbeddings = pgTable('article_embeddings', {
   embedding: vector('embedding', { dimensions: 1536 }),
   embeddingModel: text('embedding_model').default('text-embedding-3-small').notNull(),
   embeddingVersion: integer('embedding_version').default(1).notNull(),
+  articleVersion: integer('article_version').default(1).notNull(),
   tokenCount: integer('token_count'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 }, (table) => ({
@@ -362,6 +370,9 @@ export const creatorEarnings = pgTable('creator_earnings', {
   paidAt: timestamp('paid_at', { withTimezone: true }),
   stripePayoutId: text('stripe_payout_id'),
   stripeTransferId: text('stripe_transfer_id'),
+  payoutReference: text('payout_reference'),
+  payoutMethodSnapshot: jsonb('payout_method_snapshot'),
+  settledBy: uuid('settled_by').references(() => users.id),
   articleCount: integer('article_count'),
   calculationVersion: integer('calculation_version').default(1).notNull(),
   notes: text('notes'),
@@ -440,6 +451,7 @@ export const sharedAnswers = pgTable('shared_answers', {
   answerText: text('answer_text').notNull(),
   citationsJson: jsonb('citations_json').default([]).notNull(),
   articlesJson: jsonb('articles_json').default([]).notNull(),
+  sourceQueryId: uuid('source_query_id').references(() => searchQueries.id),
   createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
   viewsCount: integer('views_count').default(0).notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -477,10 +489,37 @@ export const apiCreditTransactions = pgTable('api_credit_transactions', {
   txType: text('tx_type').notNull(),
   description: text('description'),
   stripeSessionId: text('stripe_session_id').unique(),
+  provider: text('provider').default('stripe').notNull(),
+  providerEventId: text('provider_event_id'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 }, (table) => ({
   userCreatedIdx: index('idx_api_credit_tx_user_created').on(table.userId, table.createdAt),
 }));
+
+// Idempotent Webhook Event Ledger
+export const processedWebhookEvents = pgTable('processed_webhook_events', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  provider: text('provider').notNull(),
+  eventId: text('event_id').notNull(),
+  eventType: text('event_type').notNull(),
+  payloadHash: text('payload_hash'),
+  status: text('status').default('processed').notNull(),
+  processedAt: timestamp('processed_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  providerEventUnique: uniqueIndex('processed_webhook_provider_event_unique').on(table.provider, table.eventId),
+}));
+
+// Durable Contact Submissions Queue
+export const contactSubmissions = pgTable('contact_submissions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  name: text('name').notNull(),
+  email: text('email').notNull(),
+  subject: text('subject').notNull(),
+  message: text('message').notNull(),
+  deliveryStatus: text('delivery_status').default('queued').notNull(),
+  deliveryError: text('delivery_error'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
 
 // ============================================================
 // TYPE EXPORTS

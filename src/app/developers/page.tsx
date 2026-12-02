@@ -20,7 +20,7 @@ import {
   PlayCircle,
 } from 'lucide-react';
 import { Navbar } from '@/components/navbar';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useAccount } from '@/lib/account-context';
 import { supabase } from '@/lib/supabase';
@@ -394,11 +394,9 @@ export default function DevelopersPage() {
               <p className="text-sm text-muted-foreground">
                 Sign in with a verified account to generate and manage <code className="text-xs">vlm_live_...</code> API keys. Unauthenticated users cannot create API keys.
               </p>
-              <Link href="/login">
-                <Button size="sm" className="gap-1.5">
-                  <LogIn className="h-4 w-4" />
-                  Sign In
-                </Button>
+              <Link href="/login" className={buttonVariants({ size: 'sm', className: 'gap-1.5' })}>
+                <LogIn className="h-4 w-4" />
+                Sign In
               </Link>
             </div>
           ) : (

@@ -4,7 +4,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { DollarSign, Shield, BookOpen, ArrowRight, CheckCircle2, TrendingUp, Users, Award, Mail, User, AlertCircle, Loader2 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PasswordInput } from '@/components/ui/password-input';
 import { Navbar } from '@/components/navbar';
@@ -119,30 +119,22 @@ export default function CreatorLandingPage() {
           <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
             {user.isLoggedIn ? (
               <>
-                <Link href="/creators/dashboard">
-                  <Button size="lg" className="gap-2 text-base px-8 py-6 rounded-xl">
-                    Go to Creator Dashboard
-                    <ArrowRight className="h-5 w-5" />
-                  </Button>
+                <Link href="/creators/dashboard" className={buttonVariants({ size: 'lg', className: 'gap-2 text-base px-8 py-6 rounded-xl' })}>
+                  Go to Creator Dashboard
+                  <ArrowRight className="h-5 w-5" />
                 </Link>
-                <Link href="/creators/articles/new">
-                  <Button size="lg" variant="outline" className="text-base px-8 py-6 rounded-xl">
-                    Submit an Article
-                  </Button>
+                <Link href="/creators/articles/new" className={buttonVariants({ size: 'lg', variant: 'outline', className: 'text-base px-8 py-6 rounded-xl' })}>
+                  Submit an Article
                 </Link>
               </>
             ) : (
               <>
-                <a href="#creator-signup">
-                  <Button size="lg" className="gap-2 text-base px-8 py-6 rounded-xl">
-                    Sign Up as a Creator
-                    <ArrowRight className="h-5 w-5" />
-                  </Button>
+                <a href="#creator-signup" className={buttonVariants({ size: 'lg', className: 'gap-2 text-base px-8 py-6 rounded-xl' })}>
+                  Sign Up as a Creator
+                  <ArrowRight className="h-5 w-5" />
                 </a>
-                <Link href="/login">
-                  <Button size="lg" variant="outline" className="text-base px-8 py-6 rounded-xl">
-                    Already Signed Up? Sign In
-                  </Button>
+                <Link href="/login" className={buttonVariants({ size: 'lg', variant: 'outline', className: 'text-base px-8 py-6 rounded-xl' })}>
+                  Already Signed Up? Sign In
                 </Link>
               </>
             )}
@@ -267,11 +259,9 @@ export default function CreatorLandingPage() {
               <p className="text-muted-foreground mb-8">
                 You&apos;re signed in. Open your Creator Dashboard to publish articles and track royalties.
               </p>
-              <Link href="/creators/dashboard">
-                <Button size="lg" className="gap-2 px-8 py-6 rounded-xl">
-                  Go to Creator Dashboard
-                  <ArrowRight className="h-5 w-5" />
-                </Button>
+              <Link href="/creators/dashboard" className={buttonVariants({ size: 'lg', className: 'gap-2 px-8 py-6 rounded-xl' })}>
+                Go to Creator Dashboard
+                <ArrowRight className="h-5 w-5" />
               </Link>
             </div>
           ) : (

@@ -48,8 +48,8 @@ const METHOD_OPTIONS: Array<{
   {
     type: 'stripe_connect',
     name: 'Stripe Connect (ACH / SEPA)',
-    hint: 'US, UK, EU, UAE, SG bank direct deposit',
-    placeholder: 'Stripe payout email (e.g. you@domain.com)',
+    hint: 'Direct deposit using your verified Stripe Connect account ID (acct_...)',
+    placeholder: 'Stripe Connect Account ID (e.g. acct_1N2abc...)',
     defaultCurrency: 'USD',
     icon: CreditCard,
   },

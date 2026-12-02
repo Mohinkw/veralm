@@ -1,23 +1,49 @@
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { Pool } from 'pg';
+import { Pool, type PoolClient } from 'pg';
 import * as schema from './schema';
 
+const caCert = process.env.DATABASE_CA_CERT?.replace(/\\n/g, '\n');
+
 const pool = new Pool({
-  connectionString: process.env.DATABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL?.replace('https://', 'postgresql://postgres:') + '/postgres',
-  ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false,
-  max: 20,
+  connectionString:
+    process.env.DATABASE_URL ||
+    process.env.NEXT_PUBLIC_SUPABASE_URL?.replace('https://', 'postgresql://postgres:') + '/postgres',
+  ssl: caCert
+    ? { ca: caCert, rejectUnauthorized: true }
+    : process.env.NODE_ENV === 'production'
+      ? { rejectUnauthorized: false }
+      : false,
+  max: Number(process.env.PG_POOL_MAX ?? 5) || 5,
+  idleTimeoutMillis: 10_000,
+  connectionTimeoutMillis: 5_000,
+  statement_timeout: 15_000,
 });
 
 export const db = drizzle(pool, { schema });
 
 export type DB = typeof db;
 
-// Helper to execute raw SQL
+// Helper to execute raw SQL safely using bounded pool connections
 export async function executeRawSQL(sql: string, params: unknown[] = []) {
   const client = await pool.connect();
   try {
-    const result = await client.query(sql, params);
+    return await client.query(sql, params);
+  } finally {
+    client.release();
+  }
+}
+
+// Helper to run multi-step raw SQL operations inside a single database transaction
+export async function withTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await fn(client);
+    await client.query('COMMIT');
     return result;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => null);
+    throw err;
   } finally {
     client.release();
   }

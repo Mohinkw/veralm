@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '@/db/client';
 import {
   auditLog,
@@ -36,7 +36,7 @@ async function createStripeConnectTransfer(opts: {
   amountUsd: number;
   destinationAccountId: string;
   revenuePeriod: string;
-  earningId: string;
+  idempotencyKey: string;
   creatorId: string;
 }): Promise<string> {
   const stripeKey = process.env.STRIPE_SECRET_KEY;
@@ -54,7 +54,6 @@ async function createStripeConnectTransfer(opts: {
     currency: 'usd',
     destination: opts.destinationAccountId,
     transfer_group: `veralm_${opts.revenuePeriod}`,
-    'metadata[earningId]': opts.earningId,
     'metadata[creatorId]': opts.creatorId,
     'metadata[revenuePeriod]': opts.revenuePeriod,
   });
@@ -64,7 +63,7 @@ async function createStripeConnectTransfer(opts: {
     headers: {
       Authorization: `Bearer ${stripeKey}`,
       'Content-Type': 'application/x-www-form-urlencoded',
-      'Idempotency-Key': `veralm_payout_${opts.earningId}`,
+      'Idempotency-Key': opts.idempotencyKey,
     },
     body: params.toString(),
   });
@@ -78,15 +77,15 @@ async function createStripeConnectTransfer(opts: {
 }
 
 /**
- * Executes payouts atomically for all `confirmed` creator_earnings rows belonging to active creators
- * that meet the creator's minimum payout threshold.
+ * Executes payouts atomically for eligible creator_earnings (`confirmed` + cumulative `below_threshold` rollover)
+ * belonging to active creators when their combined unpaid balance meets the creator's minimum payout threshold.
  */
 export async function executeCreatorPayouts(options?: {
   period?: string;
   actorId?: string;
 }): Promise<PayoutExecutionSummary> {
   const conditions = [
-    eq(creatorEarnings.status, 'confirmed'),
+    inArray(creatorEarnings.status, ['confirmed', 'below_threshold']),
     eq(creatorProfiles.isActive, true),
   ];
   if (options?.period) {
@@ -99,6 +98,7 @@ export async function executeCreatorPayouts(options?: {
       creatorId: creatorEarnings.creatorId,
       revenuePeriod: creatorEarnings.revenuePeriod,
       netEarnings: creatorEarnings.creatorNetEarnings,
+      status: creatorEarnings.status,
       minimumPayout: creatorProfiles.minimumPayout,
       stripeAccountId: creatorProfiles.stripeAccountId,
     })
@@ -106,27 +106,50 @@ export async function executeCreatorPayouts(options?: {
     .innerJoin(creatorProfiles, eq(creatorEarnings.creatorId, creatorProfiles.id))
     .where(and(...conditions));
 
+  // Group eligible rows by creator so rolled-over below_threshold periods aggregate cleanly
+  const byCreator = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const list = byCreator.get(row.creatorId) ?? [];
+    list.push(row);
+    byCreator.set(row.creatorId, list);
+  }
+
   const items: PayoutExecutionItem[] = [];
   let paidCount = 0;
   let queuedCount = 0;
   let skippedCount = 0;
   let totalPaidUsd = 0;
 
-  for (const row of rows) {
-    const amountUsd = Number(row.netEarnings || 0);
-    const minPayout = Number(row.minimumPayout || '50');
+  for (const [creatorId, creatorRows] of byCreator.entries()) {
+    const amountUsd = Math.round(
+      creatorRows.reduce((sum, r) => sum + Number(r.netEarnings || 0), 0) * 10000
+    ) / 10000;
+    const minPayout = Number(creatorRows[0]?.minimumPayout || '50');
+    const latestPeriod = creatorRows.map((r) => r.revenuePeriod).sort().at(-1) || 'current';
+    const earningIds = creatorRows.map((r) => r.earningId);
 
     if (amountUsd <= 0 || amountUsd < minPayout) {
-      skippedCount++;
-      items.push({
-        earningId: row.earningId,
-        creatorId: row.creatorId,
-        revenuePeriod: row.revenuePeriod,
-        amountUsd,
-        methodType: 'none',
-        status: 'skipped',
-        reason: `Below minimum payout threshold ($${minPayout.toFixed(2)})`,
-      });
+      // Ensure any confirmed rows below threshold are explicitly marked below_threshold for future rollover
+      const confirmedIds = creatorRows.filter((r) => r.status === 'confirmed').map((r) => r.earningId);
+      if (confirmedIds.length > 0) {
+        await db
+          .update(creatorEarnings)
+          .set({ status: 'below_threshold', updatedAt: new Date() })
+          .where(inArray(creatorEarnings.id, confirmedIds));
+      }
+
+      skippedCount += creatorRows.length;
+      for (const r of creatorRows) {
+        items.push({
+          earningId: r.earningId,
+          creatorId,
+          revenuePeriod: r.revenuePeriod,
+          amountUsd: Number(r.netEarnings || 0),
+          methodType: 'none',
+          status: 'skipped',
+          reason: `Combined unpaid balance ($${amountUsd.toFixed(2)}) below minimum threshold ($${minPayout.toFixed(2)})`,
+        });
+      }
       continue;
     }
 
@@ -138,51 +161,59 @@ export async function executeCreatorPayouts(options?: {
         currency: creatorPayoutMethods.currency,
       })
       .from(creatorPayoutMethods)
-      .where(eq(creatorPayoutMethods.creatorId, row.creatorId))
+      .where(eq(creatorPayoutMethods.creatorId, creatorId))
       .orderBy(desc(creatorPayoutMethods.isDefault), desc(creatorPayoutMethods.createdAt))
       .limit(1);
 
     const methodType: string =
-      defaultMethod?.methodType || (row.stripeAccountId ? 'stripe_connect' : 'none');
+      defaultMethod?.methodType || (creatorRows[0]?.stripeAccountId ? 'stripe_connect' : 'none');
 
     if (methodType === 'none') {
-      skippedCount++;
-      items.push({
-        earningId: row.earningId,
-        creatorId: row.creatorId,
-        revenuePeriod: row.revenuePeriod,
-        amountUsd,
-        methodType: 'none',
-        status: 'skipped',
-        reason: 'No payout method configured',
-      });
+      skippedCount += creatorRows.length;
+      for (const r of creatorRows) {
+        items.push({
+          earningId: r.earningId,
+          creatorId,
+          revenuePeriod: r.revenuePeriod,
+          amountUsd: Number(r.netEarnings || 0),
+          methodType: 'none',
+          status: 'skipped',
+          reason: 'No payout method configured',
+        });
+      }
       continue;
     }
 
-    // Atomically claim the `confirmed` row before executing an external transfer to prevent concurrent double-payouts
-    const [claimed] = await db
+    const claimed = await db
       .update(creatorEarnings)
       .set({ status: 'pending_payout', updatedAt: new Date() })
-      .where(and(eq(creatorEarnings.id, row.earningId), eq(creatorEarnings.status, 'confirmed')))
+      .where(
+        and(
+          inArray(creatorEarnings.id, earningIds),
+          inArray(creatorEarnings.status, ['confirmed', 'below_threshold'])
+        )
+      )
       .returning({ id: creatorEarnings.id });
 
-    if (!claimed) {
-      skippedCount++;
-      items.push({
-        earningId: row.earningId,
-        creatorId: row.creatorId,
-        revenuePeriod: row.revenuePeriod,
-        amountUsd,
-        methodType,
-        status: 'skipped',
-        reason: 'Already claimed by concurrent payout run',
-      });
+    if (claimed.length !== earningIds.length) {
+      skippedCount += creatorRows.length;
+      for (const r of creatorRows) {
+        items.push({
+          earningId: r.earningId,
+          creatorId,
+          revenuePeriod: r.revenuePeriod,
+          amountUsd: Number(r.netEarnings || 0),
+          methodType,
+          status: 'skipped',
+          reason: 'Already claimed by concurrent payout run',
+        });
+      }
       continue;
     }
 
     if (methodType === 'stripe_connect') {
       const destination =
-        row.stripeAccountId ||
+        creatorRows[0]?.stripeAccountId ||
         (defaultMethod?.accountIdentifier.startsWith('acct_')
           ? defaultMethod.accountIdentifier
           : null);
@@ -196,30 +227,33 @@ export async function executeCreatorPayouts(options?: {
               : `Queued for Stripe Connect (${maskIdentifier(defaultMethod?.accountIdentifier || '')})`,
             updatedAt: new Date(),
           })
-          .where(eq(creatorEarnings.id, row.earningId));
+          .where(inArray(creatorEarnings.id, earningIds));
 
-        queuedCount++;
-        items.push({
-          earningId: row.earningId,
-          creatorId: row.creatorId,
-          revenuePeriod: row.revenuePeriod,
-          amountUsd,
-          methodType,
-          status: 'pending_payout',
-          reason: !process.env.STRIPE_SECRET_KEY
-            ? 'STRIPE_SECRET_KEY not configured'
-            : 'No Stripe Connect account ID (acct_...)',
-        });
+        queuedCount += creatorRows.length;
+        for (const r of creatorRows) {
+          items.push({
+            earningId: r.earningId,
+            creatorId,
+            revenuePeriod: r.revenuePeriod,
+            amountUsd: Number(r.netEarnings || 0),
+            methodType,
+            status: 'pending_payout',
+            reason: !process.env.STRIPE_SECRET_KEY
+              ? 'STRIPE_SECRET_KEY not configured'
+              : 'No Stripe Connect account ID (acct_...)',
+          });
+        }
         continue;
       }
 
       try {
+        const sortedKeyIds = [...earningIds].sort().join('_').slice(0, 60);
         const transferId = await createStripeConnectTransfer({
           amountUsd,
           destinationAccountId: destination,
-          revenuePeriod: row.revenuePeriod,
-          earningId: row.earningId,
-          creatorId: row.creatorId,
+          revenuePeriod: latestPeriod,
+          idempotencyKey: `veralm_payout_${sortedKeyIds}`,
+          creatorId,
         });
 
         const now = new Date();
@@ -229,11 +263,20 @@ export async function executeCreatorPayouts(options?: {
             .set({
               status: 'paid',
               stripeTransferId: transferId,
+              payoutReference: transferId,
+              payoutMethodSnapshot: defaultMethod
+                ? {
+                    methodType,
+                    accountIdentifier: maskIdentifier(defaultMethod.accountIdentifier),
+                    currency: defaultMethod.currency,
+                  }
+                : { methodType: 'stripe_connect', accountIdentifier: maskIdentifier(destination), currency: 'USD' },
+              settledBy: options?.actorId || null,
               paidAt: now,
               notes: `Paid via Stripe Connect (${transferId})`,
               updatedAt: now,
             })
-            .where(eq(creatorEarnings.id, row.earningId));
+            .where(inArray(creatorEarnings.id, earningIds));
 
           await tx
             .update(creatorProfiles)
@@ -241,17 +284,18 @@ export async function executeCreatorPayouts(options?: {
               totalLifetimeEarnings: sql`${creatorProfiles.totalLifetimeEarnings} + ${amountUsd.toFixed(4)}::numeric`,
               updatedAt: now,
             })
-            .where(eq(creatorProfiles.id, row.creatorId));
+            .where(eq(creatorProfiles.id, creatorId));
 
           await tx.insert(auditLog).values({
             actorId: options?.actorId || null,
-            actorRole: options?.actorId ? 'admin' : 'system',
+            actorRole: options?.actorId ? 'superadmin' : 'system',
             action: 'creator.payout_executed',
             entityType: 'creator_earnings',
-            entityId: row.earningId,
+            entityId: earningIds[0],
             metadata: {
-              creatorId: row.creatorId,
-              revenuePeriod: row.revenuePeriod,
+              creatorId,
+              earningIds,
+              revenuePeriod: latestPeriod,
               amountUsd,
               methodType,
               transferId,
@@ -259,17 +303,19 @@ export async function executeCreatorPayouts(options?: {
           });
         });
 
-        paidCount++;
+        paidCount += creatorRows.length;
         totalPaidUsd += amountUsd;
-        items.push({
-          earningId: row.earningId,
-          creatorId: row.creatorId,
-          revenuePeriod: row.revenuePeriod,
-          amountUsd,
-          methodType,
-          status: 'paid',
-          reference: transferId,
-        });
+        for (const r of creatorRows) {
+          items.push({
+            earningId: r.earningId,
+            creatorId,
+            revenuePeriod: r.revenuePeriod,
+            amountUsd: Number(r.netEarnings || 0),
+            methodType,
+            status: 'paid',
+            reference: transferId,
+          });
+        }
       } catch (transferErr) {
         const msg = transferErr instanceof Error ? transferErr.message : 'Transfer error';
         await db
@@ -279,18 +325,20 @@ export async function executeCreatorPayouts(options?: {
             notes: `Transfer retry needed: ${msg.slice(0, 200)}`,
             updatedAt: new Date(),
           })
-          .where(eq(creatorEarnings.id, row.earningId));
+          .where(inArray(creatorEarnings.id, earningIds));
 
-        skippedCount++;
-        items.push({
-          earningId: row.earningId,
-          creatorId: row.creatorId,
-          revenuePeriod: row.revenuePeriod,
-          amountUsd,
-          methodType,
-          status: 'skipped',
-          reason: msg,
-        });
+        skippedCount += creatorRows.length;
+        for (const r of creatorRows) {
+          items.push({
+            earningId: r.earningId,
+            creatorId,
+            revenuePeriod: r.revenuePeriod,
+            amountUsd: Number(r.netEarnings || 0),
+            methodType,
+            status: 'skipped',
+            reason: msg,
+          });
+        }
       }
       continue;
     }
@@ -301,34 +349,44 @@ export async function executeCreatorPayouts(options?: {
       .update(creatorEarnings)
       .set({
         notes: batchNote,
+        payoutMethodSnapshot: defaultMethod
+          ? {
+              methodType,
+              accountIdentifier: masked,
+              currency: defaultMethod.currency,
+            }
+          : null,
         updatedAt: new Date(),
       })
-      .where(eq(creatorEarnings.id, row.earningId));
+      .where(inArray(creatorEarnings.id, earningIds));
 
     await db.insert(auditLog).values({
       actorId: options?.actorId || null,
-      actorRole: options?.actorId ? 'admin' : 'system',
+      actorRole: options?.actorId ? 'superadmin' : 'system',
       action: 'creator.payout_queued',
       entityType: 'creator_earnings',
-      entityId: row.earningId,
+      entityId: earningIds[0],
       metadata: {
-        creatorId: row.creatorId,
-        revenuePeriod: row.revenuePeriod,
+        creatorId,
+        earningIds,
+        revenuePeriod: latestPeriod,
         amountUsd,
         methodType,
       },
     });
 
-    queuedCount++;
-    items.push({
-      earningId: row.earningId,
-      creatorId: row.creatorId,
-      revenuePeriod: row.revenuePeriod,
-      amountUsd,
-      methodType,
-      status: 'pending_payout',
-      reason: batchNote,
-    });
+    queuedCount += creatorRows.length;
+    for (const r of creatorRows) {
+      items.push({
+        earningId: r.earningId,
+        creatorId,
+        revenuePeriod: r.revenuePeriod,
+        amountUsd: Number(r.netEarnings || 0),
+        methodType,
+        status: 'pending_payout',
+        reason: batchNote,
+      });
+    }
   }
 
   return {

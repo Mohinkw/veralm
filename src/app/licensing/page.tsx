@@ -6,6 +6,7 @@ export const metadata = {
   title: 'Creator Licensing Agreement',
   description:
     'VeraLM Creator Content Licensing Agreement, 90% net royalty formula, global payout methods, and content rights.',
+  alternates: { canonical: '/licensing' },
 };
 
 const SECTIONS = [

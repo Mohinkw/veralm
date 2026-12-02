@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { db } from '@/db/client';
+import { contactSubmissions } from '@/db/schema';
 import { parseJsonObject } from '@/lib/auth/request';
 import { extractClientIp, isRateLimited } from '@/lib/rate-limit';
 
@@ -37,33 +39,75 @@ export async function POST(request: NextRequest) {
 
     const safeSubject = subject.replace(/[\r\n]+/g, ' ').slice(0, 120) || 'General Inquiry';
     const hasResend =
-      process.env.RESEND_API_KEY && !process.env.RESEND_API_KEY.includes('placeholder');
+      Boolean(process.env.RESEND_API_KEY) && !process.env.RESEND_API_KEY!.includes('placeholder');
+
+    let deliveryStatus: 'sent' | 'queued' | 'failed' = 'queued';
+    let deliveryError: string | null = null;
 
     if (hasResend) {
-      const res = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from: process.env.EMAIL_FROM || 'support@veralm.com',
-          to: process.env.CONTACT_TO_EMAIL || 'support@veralm.com',
-          reply_to: email,
-          subject: `[VeraLM Contact] ${safeSubject} from ${name.replace(/[\r\n]+/g, ' ')}`,
-          text: `Name: ${name}\nEmail: ${email}\nSubject: ${safeSubject}\n\n${message}`,
-        }),
-      });
+      try {
+        const res = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            from: process.env.EMAIL_FROM || 'support@veralm.com',
+            to: process.env.CONTACT_TO_EMAIL || 'support@veralm.com',
+            reply_to: email,
+            subject: `[VeraLM Contact] ${safeSubject} from ${name.replace(/[\r\n]+/g, ' ')}`,
+            text: `Name: ${name}\nEmail: ${email}\nSubject: ${safeSubject}\n\n${message}`,
+          }),
+        });
 
-      if (!res.ok) {
-        console.error('[Contact API] Resend error:', await res.text());
-        return NextResponse.json({ error: 'Failed to send message.' }, { status: 502 });
+        if (res.ok) {
+          deliveryStatus = 'sent';
+        } else {
+          deliveryStatus = 'failed';
+          deliveryError = (await res.text()).slice(0, 500);
+          console.error('[Contact API] Resend error:', deliveryError);
+        }
+      } catch (sendErr) {
+        deliveryStatus = 'failed';
+        deliveryError = sendErr instanceof Error ? sendErr.message.slice(0, 500) : 'Email send error';
       }
-    } else {
-      console.log('[Contact Form Received]', { name, email, subject: safeSubject });
     }
 
-    return NextResponse.json({ success: true });
+    let persisted = false;
+    try {
+      await db.insert(contactSubmissions).values({
+        name,
+        email,
+        subject: safeSubject,
+        message,
+        deliveryStatus,
+        deliveryError,
+      });
+      persisted = true;
+    } catch (dbErr) {
+      console.error('[Contact API] DB queue insert error:', dbErr);
+    }
+
+    if (deliveryStatus === 'sent') {
+      return NextResponse.json({ success: true, deliveryStatus: 'sent' });
+    }
+
+    if (persisted) {
+      return NextResponse.json(
+        {
+          success: true,
+          queued: true,
+          message: 'Your message has been saved to our support queue.',
+        },
+        { status: 202 }
+      );
+    }
+
+    return NextResponse.json(
+      { error: 'Contact delivery is temporarily unavailable. Please email support@veralm.com directly.' },
+      { status: 503 }
+    );
   } catch (error) {
     console.error('[Contact API] Error:', error);
     return NextResponse.json({ error: 'Unable to send message right now.' }, { status: 500 });

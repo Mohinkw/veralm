@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { ArrowUpRight, Sparkles } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useAccount } from '@/lib/account-context';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { AdminHeader } from '@/components/admin-header';
 
 type Article = { id: string; version: number; title: string; content: string; author_name: string; category_name: string | null; submitted_at: string; word_count: number | null };
@@ -79,8 +79,8 @@ export default function AdminDashboard() {
       <p className="text-sm text-muted-foreground">Automated verification unavailable; human review required.</p>
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" onClick={() => { setSelected(selected === article.id ? null : article.id); setFeedback(''); }}> {selected === article.id ? 'Close' : 'Review article'} </Button>
-        <Link href={`/admin/articles/${article.id}`}>
-          <Button variant="ghost">Full review view</Button>
+        <Link href={`/admin/articles/${article.id}`} className={buttonVariants({ variant: 'ghost' })}>
+          Full review view
         </Link>
       </div>
       {selected === article.id && <div className="space-y-4">

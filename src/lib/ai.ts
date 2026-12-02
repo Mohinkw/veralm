@@ -1,6 +1,6 @@
-import { and, gte, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db, executeRawSQL } from "@/db/client";
-import { articleEmbeddings } from "@/db/schema";
+import { articleEmbeddings, articles } from "@/db/schema";
 import { generateEmbedding as generateGeminiEmbedding } from "@/lib/ai-providers";
 import { chunkText, chunkTextWithMeta, type ChunkWithMeta } from "@/lib/rag-utils";
 
@@ -10,6 +10,7 @@ export interface ContextualEmbeddingMeta {
   title?: string | null;
   categoryName?: string | null;
   authorName?: string | null;
+  articleVersion?: number;
 }
 
 /**
@@ -38,8 +39,8 @@ export async function deleteArticleEmbeddings(articleId: string): Promise<void> 
 }
 
 /**
- * Chunk an approved article with contextual retrieval metadata headers,
- * generate 1536d Gemini Free Tier embeddings, upsert chunks, and prune trailing stale chunks.
+ * Atomically replaces an article's vector embeddings within a single database transaction
+ * so readers never see a partially updated chunk set, and pins each row to articleVersion.
  */
 export async function processArticleEmbeddings(
   articleId: string,
@@ -52,14 +53,23 @@ export async function processArticleEmbeddings(
     return 0;
   }
 
+  let targetVersion = meta?.articleVersion;
+  if (targetVersion === undefined) {
+    const [art] = await db
+      .select({ versionNumber: articles.versionNumber })
+      .from(articles)
+      .where(eq(articles.id, articleId))
+      .limit(1);
+    targetVersion = art?.versionNumber ?? 1;
+  }
+
   const contextPrefixParts: string[] = [];
   if (meta?.title) contextPrefixParts.push(`Article: ${meta.title}`);
   if (meta?.categoryName) contextPrefixParts.push(`Category: ${meta.categoryName}`);
   if (meta?.authorName) contextPrefixParts.push(`Author: ${meta.authorName}`);
   const globalPrefix = contextPrefixParts.join(" | ");
 
-  let stored = 0;
-
+  const prepared: Array<typeof articleEmbeddings.$inferInsert> = [];
   for (const chunk of chunks) {
     const header = [globalPrefix, chunk.heading ? `Section: ${chunk.heading}` : ""]
       .filter(Boolean)
@@ -69,46 +79,29 @@ export async function processArticleEmbeddings(
     );
     if (!embedding) continue;
 
-    await db
-      .insert(articleEmbeddings)
-      .values({
-        articleId,
-        chunkIndex: chunk.index,
-        chunkText: chunk.text,
-        chunkHeading: chunk.heading,
-        isIntroChunk: chunk.isIntroChunk,
-        embedding,
-        embeddingModel: "gemini-embedding-001",
-        embeddingVersion: 2,
-        tokenCount: Math.max(1, chunk.text.split(/\s+/).length),
-      })
-      .onConflictDoUpdate({
-        target: [articleEmbeddings.articleId, articleEmbeddings.chunkIndex],
-        set: {
-          chunkText: chunk.text,
-          chunkHeading: chunk.heading,
-          isIntroChunk: chunk.isIntroChunk,
-          embedding,
-          embeddingModel: "gemini-embedding-001",
-          embeddingVersion: 2,
-          tokenCount: Math.max(1, chunk.text.split(/\s+/).length),
-        },
-      });
-    stored++;
+    prepared.push({
+      articleId,
+      chunkIndex: chunk.index,
+      chunkText: chunk.text,
+      chunkHeading: chunk.heading,
+      isIntroChunk: chunk.isIntroChunk,
+      embedding,
+      embeddingModel: "gemini-embedding-001",
+      embeddingVersion: 2,
+      articleVersion: targetVersion,
+      tokenCount: Math.max(1, chunk.text.split(/\s+/).length),
+    });
   }
 
-  // Prune leftover chunks if an updated article became shorter
-  if (stored > 0) {
-    await db
-      .delete(articleEmbeddings)
-      .where(
-        and(
-          eq(articleEmbeddings.articleId, articleId),
-          gte(articleEmbeddings.chunkIndex, chunks.length)
-        )
-      );
-    await invalidateQueryCacheForArticle(articleId);
+  if (prepared.length === 0) {
+    return 0;
   }
 
-  return stored;
+  await db.transaction(async (tx) => {
+    await tx.delete(articleEmbeddings).where(eq(articleEmbeddings.articleId, articleId));
+    await tx.insert(articleEmbeddings).values(prepared);
+  });
+
+  await invalidateQueryCacheForArticle(articleId);
+  return prepared.length;
 }

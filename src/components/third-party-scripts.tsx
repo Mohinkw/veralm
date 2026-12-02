@@ -2,8 +2,25 @@
 
 import { useEffect, useState } from 'react';
 import Script from 'next/script';
+import { CONSENT_EVENT, readConsentChoice } from './cookie-consent';
 
 const INTERACTION_EVENTS = ['pointerdown', 'keydown', 'touchstart', 'scroll'] as const;
+
+export function useAnalyticsConsent(): boolean {
+  const [consented, setConsented] = useState(false);
+
+  useEffect(() => {
+    setConsented(readConsentChoice() === 'accepted');
+    const handler = (ev: Event) => {
+      const detail = (ev as CustomEvent<string>).detail;
+      setConsented(detail === 'accepted');
+    };
+    window.addEventListener(CONSENT_EVENT, handler);
+    return () => window.removeEventListener(CONSENT_EVENT, handler);
+  }, []);
+
+  return consented;
+}
 
 /**
  * Returns true after first user interaction or after `idleDelayMs` post-load,
@@ -65,8 +82,9 @@ export function DeferredAnalytics({
   posthogHost: string;
 }) {
   const ready = useDeferredThirdPartyReady(3800);
+  const consented = useAnalyticsConsent();
 
-  if (!ready) {
+  if (!ready || !consented) {
     return null;
   }
 
@@ -84,7 +102,7 @@ export function DeferredAnalytics({
               window.dataLayer = window.dataLayer || [];
               function gtag(){dataLayer.push(arguments);}
               gtag('js', new Date());
-              gtag('config', ${JSON.stringify(gaMeasurementId)});
+              gtag('config', ${JSON.stringify(gaMeasurementId)}, { anonymize_ip: true });
             `}
           </Script>
         </>

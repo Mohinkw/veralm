@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '@/db/client';
-import { articles, auditLog, creatorProfiles } from '@/db/schema';
+import { articles, auditLog, categories, creatorProfiles } from '@/db/schema';
 import { requireAdmin } from './auth';
 import { isValidUuid } from '@/lib/auth/request';
 import { deleteArticleEmbeddings, processArticleEmbeddings } from '@/lib/ai';
@@ -58,7 +58,10 @@ export async function reviewArticle(
         .returning({
           id: articles.id,
           creatorId: articles.creatorId,
+          categoryId: articles.categoryId,
+          title: articles.title,
           content: articles.content,
+          versionNumber: articles.versionNumber,
         });
 
       if (!article) return null;
@@ -95,7 +98,22 @@ export async function reviewArticle(
 
     // Keep vector embeddings synchronized with editorial decisions
     if (action === 'approve') {
-      await processArticleEmbeddings(updated.id, updated.content).catch((err) => {
+      const [metaRow] = await db
+        .select({
+          authorName: creatorProfiles.displayName,
+          categoryName: categories.name,
+        })
+        .from(creatorProfiles)
+        .leftJoin(categories, updated.categoryId ? eq(categories.id, updated.categoryId) : sql`false`)
+        .where(eq(creatorProfiles.id, updated.creatorId))
+        .limit(1);
+
+      await processArticleEmbeddings(updated.id, updated.content, {
+        title: updated.title,
+        authorName: metaRow?.authorName,
+        categoryName: metaRow?.categoryName,
+        articleVersion: updated.versionNumber,
+      }).catch((err) => {
         console.warn('[Admin Review] Embedding generation warning:', err);
       });
     } else {

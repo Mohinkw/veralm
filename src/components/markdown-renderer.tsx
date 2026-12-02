@@ -8,7 +8,7 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import { BookOpen, ExternalLink, ShieldCheck } from 'lucide-react';
-import { prepareMarkdownWithMath } from '@/lib/rag-utils';
+import { chunkTextWithMeta, prepareMarkdownWithMath } from '@/lib/rag-utils';
 import { cn, sanitizeHttpUrl } from '@/lib/utils';
 import type { SearchCitation } from '@/types';
 
@@ -16,6 +16,7 @@ interface MarkdownRendererProps {
   content: string;
   className?: string;
   citations?: SearchCitation[];
+  passageAnchors?: boolean;
 }
 
 function CitationPill({ citation, num }: { citation: SearchCitation; num: number }) {
@@ -103,9 +104,17 @@ function renderInlineCitations(
   });
 }
 
-export function MarkdownRenderer({ content, className, citations }: MarkdownRendererProps) {
+export function MarkdownRenderer({
+  content,
+  className,
+  citations,
+  passageAnchors = false,
+}: MarkdownRendererProps) {
   if (!content) return null;
   const normalizedContent = prepareMarkdownWithMath(content);
+  const expectedChunks = passageAnchors ? chunkTextWithMeta(normalizedContent).length : 0;
+  let blockCounter = 0;
+  const nextPassageId = () => (passageAnchors ? `passage-${blockCounter++}` : undefined);
 
   return (
     <div className={cn('markdown-body text-foreground leading-relaxed break-words', className)}>
@@ -114,27 +123,42 @@ export function MarkdownRenderer({ content, className, citations }: MarkdownRend
         rehypePlugins={[rehypeKatex]}
         components={{
           h1: ({ children }) => (
-            <h1 className="text-2xl font-bold mt-6 mb-3 text-foreground tracking-tight border-b border-border/40 pb-2">
+            <h1
+              id={nextPassageId()}
+              className="text-2xl font-bold mt-6 mb-3 text-foreground tracking-tight border-b border-border/40 pb-2 scroll-mt-24"
+            >
               {children}
             </h1>
           ),
           h2: ({ children }) => (
-            <h2 className="text-xl font-bold mt-5 mb-2.5 text-foreground tracking-tight border-b border-border/30 pb-1.5">
+            <h2
+              id={nextPassageId()}
+              className="text-xl font-bold mt-5 mb-2.5 text-foreground tracking-tight border-b border-border/30 pb-1.5 scroll-mt-24"
+            >
               {children}
             </h2>
           ),
           h3: ({ children }) => (
-            <h3 className="text-lg font-semibold mt-4 mb-2 text-foreground tracking-tight">
+            <h3
+              id={nextPassageId()}
+              className="text-lg font-semibold mt-4 mb-2 text-foreground tracking-tight scroll-mt-24"
+            >
               {children}
             </h3>
           ),
           h4: ({ children }) => (
-            <h4 className="text-base font-semibold mt-3 mb-1.5 text-foreground">
+            <h4
+              id={nextPassageId()}
+              className="text-base font-semibold mt-3 mb-1.5 text-foreground scroll-mt-24"
+            >
               {children}
             </h4>
           ),
           p: ({ children }) => (
-            <p className="mb-3.5 leading-7 text-foreground/90 last:mb-0">
+            <p
+              id={nextPassageId()}
+              className="mb-3.5 leading-7 text-foreground/90 last:mb-0 scroll-mt-24"
+            >
               {renderInlineCitations(children, citations)}
             </p>
           ),
@@ -243,6 +267,15 @@ export function MarkdownRenderer({ content, className, citations }: MarkdownRend
       >
         {normalizedContent}
       </ReactMarkdown>
+      {passageAnchors &&
+        expectedChunks > blockCounter &&
+        Array.from({ length: expectedChunks - blockCounter }, (_, idx) => (
+          <span
+            key={`extra-passage-${blockCounter + idx}`}
+            id={`passage-${blockCounter + idx}`}
+            className="sr-only"
+          />
+        ))}
     </div>
   );
 }

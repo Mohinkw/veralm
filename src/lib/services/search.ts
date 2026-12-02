@@ -211,6 +211,7 @@ export async function searchKnowledgeBase(
             ae.chunk_text,
             a.approved_at,
             a.freshness_status,
+            a.version_number,
             a.composite_quality_score,
             COALESCE(cp.display_name, 'Verified Contributor') AS author_name,
             COALESCE(cp.slug, 'author') AS author_slug,
@@ -222,10 +223,11 @@ export async function searchKnowledgeBase(
           LEFT JOIN categories c ON a.category_id = c.id
           WHERE a.status = 'approved'
             AND a.licensing_status = 'active'
-            AND a.freshness_status NOT IN ('outdated', 'withdrawn', 'superseded')
+            AND a.freshness_status NOT IN ('outdated', 'superseded')
             AND (a.withdrawal_effective_at IS NULL OR a.withdrawal_effective_at > NOW())
             AND (cp.is_active IS NULL OR cp.is_active = true)
             AND ae.embedding IS NOT NULL
+            AND ae.article_version = a.version_number
             AND (1 - (ae.embedding <=> $1::vector)) >= 0.58
             ${catClause}
           ORDER BY a.id, (ae.embedding <=> $1::vector) ASC
@@ -259,6 +261,7 @@ export async function searchKnowledgeBase(
           a.content AS full_content,
           a.approved_at,
           a.freshness_status,
+          a.version_number,
           a.composite_quality_score,
           COALESCE(cp.display_name, 'Verified Contributor') AS author_name,
           COALESCE(cp.slug, 'author') AS author_slug,
@@ -272,7 +275,7 @@ export async function searchKnowledgeBase(
         LEFT JOIN categories c ON a.category_id = c.id
         WHERE a.status = 'approved'
           AND a.licensing_status = 'active'
-          AND a.freshness_status NOT IN ('outdated', 'withdrawn', 'superseded')
+          AND a.freshness_status NOT IN ('outdated', 'superseded')
           AND (a.withdrawal_effective_at IS NULL OR a.withdrawal_effective_at > NOW())
           AND (cp.is_active IS NULL OR cp.is_active = true)
           ${catClause}
@@ -294,6 +297,7 @@ export async function searchKnowledgeBase(
         chunk_text: extractBestWindow(String(row.full_content || ''), trimmed, 2400),
         approved_at: row.approved_at ? String(row.approved_at) : null,
         freshness_status: typeof row.freshness_status === 'string' ? row.freshness_status : 'current',
+        version_number: typeof row.version_number === 'number' ? row.version_number : Number(row.version_number ?? 1),
         composite_quality_score:
           typeof row.composite_quality_score === 'string' || typeof row.composite_quality_score === 'number'
             ? row.composite_quality_score
@@ -370,15 +374,51 @@ export async function lookupQueryCache(
     const row = res?.rows?.[0];
     if (!row || typeof row.cached_response !== 'string') return null;
 
-    await executeRawSQL(
-      `UPDATE query_cache SET hit_count = hit_count + 1 WHERE id = $1`,
-      [row.id]
-    ).catch(() => null);
-
     const parsed = JSON.parse(row.cached_response);
     if (!parsed || typeof parsed.answer !== 'string' || !Array.isArray(parsed.vaultRows)) {
       return null;
     }
+
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const citedVersionPairs = (parsed.vaultRows as SearchVaultRow[])
+      .filter((r) => uuidRe.test(r.article_id))
+      .map((r) => ({ id: r.article_id, cachedVersion: r.version_number ?? null }));
+
+    if (citedVersionPairs.length > 0) {
+      const citedIds = Array.from(new Set(citedVersionPairs.map((p) => p.id)));
+      const eligibility = await executeRawSQL(
+        `SELECT a.id, a.version_number
+         FROM articles a
+         LEFT JOIN creator_profiles cp ON a.creator_id = cp.id
+         WHERE a.id = ANY($1::uuid[])
+           AND a.status = 'approved'
+           AND a.licensing_status = 'active'
+           AND a.freshness_status NOT IN ('outdated', 'superseded')
+           AND (a.withdrawal_effective_at IS NULL OR a.withdrawal_effective_at > NOW())
+           AND (cp.is_active IS NULL OR cp.is_active = true)`,
+        [citedIds]
+      );
+      const activeVersions = new Map<string, number>();
+      for (const activeRow of eligibility?.rows || []) {
+        activeVersions.set(String(activeRow.id), Number(activeRow.version_number ?? 1));
+      }
+
+      const staleOrMissing = citedVersionPairs.some((pair) => {
+        const currentVer = activeVersions.get(pair.id);
+        if (currentVer === undefined) return true;
+        return pair.cachedVersion !== null && pair.cachedVersion !== currentVer;
+      });
+
+      if (staleOrMissing) {
+        await executeRawSQL(`DELETE FROM query_cache WHERE id = $1`, [row.id]).catch(() => null);
+        return null;
+      }
+    }
+
+    await executeRawSQL(
+      `UPDATE query_cache SET hit_count = hit_count + 1 WHERE id = $1`,
+      [row.id]
+    ).catch(() => null);
 
     return {
       answer: parsed.answer,

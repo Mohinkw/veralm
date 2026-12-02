@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { bearerToken } from '@/lib/auth/request';
 import { createServerClient } from '@/lib/supabase';
-import { executeRawSQL } from '@/db/client';
 import { generateSessionId } from '@/lib/utils';
 import { extractClientIp, isRateLimited } from '@/lib/rate-limit';
 import { authenticateAndMeterApiKey, extractApiKeyFromRequest, type AuthenticatedApiKey } from '@/lib/api-key-auth';
 import { rewriteFollowUpQuery, type ChatTurn } from '@/lib/ai-providers';
-import { filterAndRenumberCitedSources, isConversationalOrMetaQuery } from '@/lib/rag-utils';
+import { extractCitedIndices, filterAndRenumberCitedSources, isConversationalOrMetaQuery } from '@/lib/rag-utils';
+import { createFeedbackToken } from '@/lib/citation-token';
+import { recordQueryAndAttribution } from '@/lib/services/attribution';
 import {
-  extractCitedIndices,
   lookupQueryCache,
   mapArticle,
   mapCitation,
@@ -18,8 +18,6 @@ import {
   synthesizeSearchAnswerStream,
 } from '@/lib/services/search';
 import type { SearchApiResponse, SearchVaultRow } from '@/types';
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function recordSearchAttribution(params: {
   sessionId: string;
@@ -45,90 +43,28 @@ async function recordSearchAttribution(params: {
   } = params;
 
   const citedIndices = extractCitedIndices(answer, vaultResults.length);
-  const revenuePeriod = new Date().toISOString().slice(0, 7);
+  const citedCount = citedIndices.size;
 
-  try {
-    const realArticles = vaultResults.filter((r) => UUID_RE.test(r.article_id));
-    const citedArticleIds = realArticles.map((r) => r.article_id);
-
-    const qRes = await executeRawSQL(
-      `INSERT INTO search_queries (
-         session_id, user_id, query_text, response_text, latency_ms,
-         model_used, was_cached, articles_cited, revenue_period
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::uuid[], $9)
-       RETURNING id`,
-      [
-        sessionId,
-        userId,
-        cleanQuery.slice(0, 2000),
-        answer.slice(0, 20000),
-        latencyMs,
-        modelUsed || aiSource,
-        wasCached,
-        citedArticleIds,
-        revenuePeriod,
-      ]
-    );
-    const queryId: string | undefined = qRes?.rows?.[0]?.id;
-
-    if (queryId && realArticles.length > 0) {
-      const isInsufficientSources =
-        citedIndices.size === 0 &&
-        /do(?:es)? not contain|don't contain|no (?:relevant )?information|couldn't locate/i.test(
-          answer
-        );
-
-      for (let idx = 0; idx < realArticles.length; idx++) {
-        const row = realArticles[idx];
-        const originalIdx = vaultResults.indexOf(row) + 1;
-        const wasCited =
-          citedIndices.size > 0
-            ? citedIndices.has(originalIdx)
-            : !isInsufficientSources && originalIdx === 1;
-        const sim = typeof row.similarity === 'number' ? row.similarity : null;
-        const bm25 = typeof row.bm25_score === 'number' ? row.bm25_score : null;
-
-        await executeRawSQL(
-          `WITH target AS (
-             SELECT id, creator_id FROM articles WHERE id = $2 LIMIT 1
-           ),
-           ins AS (
-             INSERT INTO article_usage_events (
-               query_id, article_id, creator_id, retrieval_rank,
-               cosine_similarity, bm25_score, was_primary_source, was_cited,
-               chunks_used, revenue_period
-             )
-             SELECT $1, target.id, target.creator_id, $3, $4, $5, $6, $7, 1, $8
-             FROM target
-             RETURNING article_id, creator_id
-           ),
-           upd_art AS (
-             UPDATE articles
-             SET total_query_contributions = total_query_contributions + CASE WHEN $7 THEN 1 ELSE 0 END
-             WHERE id IN (SELECT article_id FROM ins)
-           )
-           UPDATE creator_profiles
-           SET total_query_contributions = total_query_contributions + CASE WHEN $7 THEN 1 ELSE 0 END
-           WHERE id IN (SELECT creator_id FROM ins)`,
-          [
-            queryId,
-            row.article_id,
-            originalIdx,
-            sim,
-            bm25,
-            originalIdx === 1,
-            wasCited,
-            revenuePeriod,
-          ]
-        ).catch(() => null);
-      }
-    }
-
-    return queryId;
-  } catch (logErr) {
-    console.warn('[Search API] Query attribution logging warning:', logErr);
-    return undefined;
-  }
+  return recordQueryAndAttribution({
+    sessionId,
+    userId,
+    queryText: cleanQuery,
+    responseText: answer,
+    latencyMs,
+    modelUsed: modelUsed || aiSource,
+    wasCached,
+    rows: vaultResults.map((row, idx) => {
+      const rank = idx + 1;
+      const wasCited = citedIndices.has(rank);
+      return {
+        row,
+        retrievalRank: rank,
+        wasCited,
+        wasPrimarySource: rank === 1 && wasCited,
+        contributionWeight: wasCited && citedCount > 0 ? 1 / citedCount : 0,
+      };
+    }),
+  });
 }
 
 function encodeSseEvent(event: string, data: unknown): Uint8Array {
@@ -244,6 +180,8 @@ export async function POST(request: NextRequest) {
           vaultResults: cached.vaultRows,
         });
 
+        const feedbackToken = queryId ? createFeedbackToken(queryId, sessionId) : undefined;
+
         if (wantStream) {
           const streamBody = new ReadableStream({
             start(controller) {
@@ -261,6 +199,7 @@ export async function POST(request: NextRequest) {
               controller.enqueue(
                 encodeSseEvent('done', {
                   query_id: queryId,
+                  feedback_token: feedbackToken,
                   answer: cached.answer,
                   citations,
                   articles_used: articlesUsed,
@@ -282,7 +221,7 @@ export async function POST(request: NextRequest) {
         }
 
         const cachedPayload: SearchApiResponse = {
-          ...(queryId ? { query_id: queryId } : {}),
+          ...(queryId ? { query_id: queryId, feedback_token: feedbackToken } : {}),
           answer: cached.answer,
           citations,
           articles_used: articlesUsed,
@@ -387,9 +326,11 @@ export async function POST(request: NextRequest) {
               });
             }
 
+            const feedbackToken = queryId ? createFeedbackToken(queryId, sessionId) : undefined;
             controller.enqueue(
               encodeSseEvent('done', {
                 query_id: queryId,
+                feedback_token: feedbackToken,
                 answer: finalAnswer,
                 citations,
                 articles_used: articlesUsed,
@@ -466,8 +407,9 @@ export async function POST(request: NextRequest) {
       });
     }
 
+    const feedbackToken = queryId ? createFeedbackToken(queryId, sessionId) : undefined;
     const payload: SearchApiResponse = {
-      ...(queryId ? { query_id: queryId } : {}),
+      ...(queryId ? { query_id: queryId, feedback_token: feedbackToken } : {}),
       answer,
       citations: citedRows.map((r, i) => mapCitation(r, i, effectiveSessionId)),
       articles_used: citedRows.map((r) => mapArticle(r, effectiveSessionId)),

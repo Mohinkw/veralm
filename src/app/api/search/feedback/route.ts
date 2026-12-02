@@ -3,6 +3,7 @@ import { db } from '@/db/client';
 import { searchQueries } from '@/db/schema';
 import { and, eq } from 'drizzle-orm';
 import { isValidUuid, parseJsonObject } from '@/lib/auth/request';
+import { verifyFeedbackToken } from '@/lib/citation-token';
 import { extractClientIp, isRateLimited } from '@/lib/rate-limit';
 
 export async function POST(request: NextRequest) {
@@ -15,21 +16,22 @@ export async function POST(request: NextRequest) {
   if ('error' in parsed) return parsed.error;
 
   try {
-    const { query_id, rating, session_id } = parsed.data;
+    const { query_id, rating, session_id, feedback_token } = parsed.data;
 
     if (!isValidUuid(query_id) || (rating !== 1 && rating !== -1)) {
       return NextResponse.json({ error: 'Valid query_id and rating required' }, { status: 400 });
     }
 
-    const whereClause =
-      typeof session_id === 'string' && session_id.trim()
-        ? and(eq(searchQueries.id, query_id), eq(searchQueries.sessionId, session_id.trim()))
-        : eq(searchQueries.id, query_id);
+    const cleanSessionId = typeof session_id === 'string' ? session_id.trim() : '';
+    const tokenStr = typeof feedback_token === 'string' ? feedback_token.trim() : '';
+    if (!cleanSessionId || !verifyFeedbackToken(tokenStr, query_id, cleanSessionId)) {
+      return NextResponse.json({ error: 'Invalid or expired feedback token.' }, { status: 403 });
+    }
 
     const [updated] = await db
       .update(searchQueries)
       .set({ userRating: rating })
-      .where(whereClause)
+      .where(and(eq(searchQueries.id, query_id), eq(searchQueries.sessionId, cleanSessionId)))
       .returning({ id: searchQueries.id });
 
     if (!updated) {

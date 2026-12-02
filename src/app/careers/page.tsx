@@ -5,6 +5,7 @@ import { Navbar } from "@/components/navbar";
 export const metadata = {
   title: "Careers",
   description: "Learn about VeraLM's mission and contributor opportunities.",
+  alternates: { canonical: "/careers" },
 };
 
 export default function CareersPage() {

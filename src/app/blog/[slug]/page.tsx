@@ -16,10 +16,11 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { slug } = await params;
   const post = BLOG_POSTS.find((p) => p.slug === slug);
-  if (!post) return { title: 'Post Not Found | VeraLM' };
+  if (!post) return { title: 'Post Not Found' };
   return {
-    title: `${post.title} | VeraLM Blog`,
+    title: `${post.title} — Blog`,
     description: post.excerpt,
+    alternates: { canonical: `/blog/${slug}` },
   };
 }
 

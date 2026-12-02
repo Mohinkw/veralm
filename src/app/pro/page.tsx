@@ -10,10 +10,11 @@ import {
   Sparkles,
   Zap,
 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Navbar } from '@/components/navbar';
 import { useAccount } from '@/lib/account-context';
 import { supabase } from '@/lib/supabase';
+import { cn } from '@/lib/utils';
 
 export default function VeraLMProPage() {
   const { user, isLoading: authLoading, refreshProStatus } = useAccount();
@@ -61,6 +62,34 @@ export default function VeraLMProPage() {
       }
     } catch {
       setError('Network error starting Pro checkout.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleManageSubscription = async () => {
+    setError('');
+    setLoading(true);
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (!session) {
+        setError('Please sign in to manage your subscription.');
+        return;
+      }
+      const res = await fetch('/api/pro/portal', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      });
+      const data = await res.json();
+      if (res.ok && data.url) {
+        window.location.href = data.url;
+        return;
+      }
+      setError(data.error || 'Could not open subscription management portal.');
+    } catch {
+      setError('Network error opening subscription portal.');
     } finally {
       setLoading(false);
     }
@@ -186,12 +215,17 @@ export default function VeraLMProPage() {
                   Checking account...
                 </Button>
               ) : user.isPro ? (
-                <Button disabled className="w-full">
-                  VeraLM Pro Active
+                <Button
+                  onClick={handleManageSubscription}
+                  disabled={loading}
+                  variant="outline"
+                  className="w-full"
+                >
+                  {loading ? 'Opening Portal...' : 'Manage Subscription'}
                 </Button>
               ) : !user.isLoggedIn ? (
-                <Link href="/login" className="block">
-                  <Button className="w-full">Sign In to Upgrade</Button>
+                <Link href="/login" className={cn(buttonVariants(), 'w-full')}>
+                  Sign In to Upgrade
                 </Link>
               ) : (
                 <Button onClick={handleUpgrade} disabled={loading} className="w-full">

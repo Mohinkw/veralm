@@ -9,13 +9,13 @@ import {
   Sparkles,
   Users,
 } from 'lucide-react';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, or } from 'drizzle-orm';
 import { db } from '@/db/client';
 import { articles, categories, creatorProfiles } from '@/db/schema';
-import { Button } from '@/components/ui/button';
+import { buttonVariants } from '@/components/ui/button';
 import { AdSlot } from '@/components/ad-slot';
 import { Navbar } from '@/components/navbar';
-import { getSiteUrl, safeJsonLd } from '@/lib/utils';
+import { cn, getSiteUrl, safeJsonLd } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
 
@@ -51,7 +51,14 @@ async function getCategoryHub(slug: string) {
     })
     .from(articles)
     .innerJoin(creatorProfiles, eq(articles.creatorId, creatorProfiles.id))
-    .where(and(eq(articles.categoryId, category.id), eq(articles.status, 'approved')))
+    .where(
+      and(
+        eq(articles.categoryId, category.id),
+        eq(articles.status, 'approved'),
+        eq(articles.licensingStatus, 'active'),
+        or(isNull(articles.withdrawalEffectiveAt), gt(articles.withdrawalEffectiveAt, new Date()))
+      )
+    )
     .orderBy(desc(articles.totalQueryContributions), desc(articles.approvedAt))
     .limit(30);
 
@@ -82,7 +89,7 @@ async function getCategoryHub(slug: string) {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
   const data = await getCategoryHub(slug);
-  if (!data) return { title: 'Category Not Found | VeraLM' };
+  if (!data) return { title: 'Category Not Found' };
 
   const siteUrl = getSiteUrl();
   const description =
@@ -94,7 +101,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     description,
     alternates: { canonical: `${siteUrl}/categories/${data.category.slug}` },
     openGraph: {
-      title: `${data.category.name} | VeraLM Knowledge Hub`,
+      title: `${data.category.name} — Knowledge Hub`,
       description,
       url: `${siteUrl}/categories/${data.category.slug}`,
     },
@@ -143,11 +150,12 @@ export default async function CategoryHubPage({ params }: Props) {
                 <ArrowLeft className="h-3.5 w-3.5" />
                 Back to Categories
               </Link>
-              <Link href={`/?category=${encodeURIComponent(category.slug)}&q=${encodeURIComponent(category.name)}`}>
-                <Button size="sm" className="gap-1.5 text-xs">
-                  <Sparkles className="h-3.5 w-3.5" />
-                  Ask AI about {category.name}
-                </Button>
+              <Link
+                href={`/?category=${encodeURIComponent(category.slug)}&q=${encodeURIComponent(category.name)}`}
+                className={cn(buttonVariants({ size: 'sm' }), 'gap-1.5 text-xs')}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Ask AI about {category.name}
               </Link>
             </div>
             <h1 className="text-3xl sm:text-4xl font-bold tracking-tight">{category.name}</h1>

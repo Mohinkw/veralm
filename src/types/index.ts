@@ -371,6 +371,7 @@ export interface SearchVaultRow {
   chunk_text?: string | null;
   excerpt?: string | null;
   freshness_status?: FreshnessStatus | string | null;
+  version_number?: number | null;
   approved_at?: string | null;
   similarity?: number | null;
   bm25_score?: number | null;
@@ -399,6 +400,7 @@ export interface SearchArticleUsed extends ArticleCitation {
 
 export interface SearchApiResponse {
   query_id?: string;
+  feedback_token?: string;
   answer: string;
   citations: SearchCitation[];
   articles_used: SearchArticleUsed[];

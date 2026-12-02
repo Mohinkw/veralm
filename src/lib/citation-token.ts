@@ -144,3 +144,45 @@ export function verifySignedSessionCookie(cookieValue?: string | null): string |
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
   return uid;
 }
+
+/**
+ * Signs a feedback token binding a specific search queryId and sessionId
+ * so arbitrary callers cannot poison ratings for another user's query.
+ */
+export function createFeedbackToken(queryId: string, sessionId: string, ttlMs = 24 * 60 * 60 * 1000): string {
+  const exp = Date.now() + ttlMs;
+  const normalizedSession = sessionId.trim() || 'anon';
+  const payload = `fb:${queryId}:${normalizedSession}:${exp}`;
+  const sig = crypto
+    .createHmac('sha256', getSigningSecret())
+    .update(payload)
+    .digest('hex')
+    .slice(0, 32);
+  return Buffer.from(JSON.stringify({ q: queryId, s: normalizedSession, e: exp, h: sig })).toString('base64url');
+}
+
+export function verifyFeedbackToken(token?: string | null, queryId?: string, sessionId?: string): boolean {
+  if (!token || !queryId) return false;
+  try {
+    const parsed = JSON.parse(Buffer.from(token, 'base64url').toString('utf8'));
+    const { q, s, e, h } = parsed ?? {};
+    if (typeof q !== 'string' || typeof s !== 'string' || typeof e !== 'number' || typeof h !== 'string') {
+      return false;
+    }
+    if (!Number.isFinite(e) || e < Date.now()) return false;
+    if (q !== queryId) return false;
+    if (sessionId && s !== sessionId.trim()) return false;
+
+    const expected = crypto
+      .createHmac('sha256', getSigningSecret())
+      .update(`fb:${q}:${s}:${e}`)
+      .digest('hex')
+      .slice(0, 32);
+
+    const a = Buffer.from(h, 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  } catch {
+    return false;
+  }
+}

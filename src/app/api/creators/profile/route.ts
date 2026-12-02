@@ -62,19 +62,7 @@ export async function PATCH(request: NextRequest) {
   const input = validated.data;
 
   try {
-    const { displayName, bio, primaryNiche, safeWebsite, verifiedDomain } = input;
-    const rawBadges = Array.isArray(input.verificationBadges)
-      ? input.verificationBadges
-      : typeof input.verificationBadges === 'string'
-        ? input.verificationBadges.split(',')
-        : [];
-    const badgesList = rawBadges
-      .map((b) => b.trim())
-      .filter((b) => b.length > 0 && b.length <= 40)
-      .slice(0, 6);
-    const verificationBadges: Record<string, string | boolean> = badgesList.length > 0
-      ? { credentials: badgesList.join(', ') }
-      : {};
+    const { displayName, bio, primaryNiche, safeWebsite } = input;
 
     const categoriesArr = primaryNiche
       ? primaryNiche
@@ -91,8 +79,6 @@ export async function PATCH(request: NextRequest) {
         bio: bio || null,
         websiteUrl: safeWebsite,
         primaryCategories: categoriesArr,
-        verifiedDomain,
-        verificationBadges,
         updatedAt: new Date(),
       })
       .where(eq(creatorProfiles.id, auth.creatorId))

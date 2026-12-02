@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import Link from 'next/link';
 import { Plus, Search, CheckCircle2, Clock, XCircle, AlertCircle, Eye, User } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { CreatorHeader } from '@/components/creator-header';
 import { Input } from '@/components/ui/input';
 import { formatCurrency, formatRelativeTime } from '@/lib/utils';
@@ -82,11 +82,9 @@ export default function CreatorArticlesPage() {
                 Manage, review, and track earnings for all articles submitted to the private knowledge vault.
               </p>
             </div>
-            <Link href="/creators/articles/new">
-              <Button className="gap-2">
-                <Plus className="h-4 w-4" />
-                Submit New Article
-              </Button>
+            <Link href="/creators/articles/new" className={buttonVariants({ className: 'gap-2' })}>
+              <Plus className="h-4 w-4" />
+              Submit New Article
             </Link>
           </div>
 
@@ -147,8 +145,8 @@ export default function CreatorArticlesPage() {
                       <div className="space-y-3">
                         <p>{error}</p>
                         {error.includes('Sign in') && (
-                          <Link href="/login">
-                            <Button size="sm" variant="outline">Sign In</Button>
+                          <Link href="/login" className={buttonVariants({ size: 'sm', variant: 'outline' })}>
+                            Sign In
                           </Link>
                         )}
                       </div>
@@ -159,11 +157,9 @@ export default function CreatorArticlesPage() {
                     <td colSpan={6} className="text-center py-12 text-muted-foreground">
                       <div className="space-y-3">
                         <p>No articles found for your account. Submit verified articles to start earning royalties.</p>
-                        <Link href="/creators/articles/new">
-                          <Button size="sm" className="gap-1.5">
-                            <Plus className="h-4 w-4" />
-                            Submit Your First Article
-                          </Button>
+                        <Link href="/creators/articles/new" className={buttonVariants({ size: 'sm', className: 'gap-1.5' })}>
+                          <Plus className="h-4 w-4" />
+                          Submit Your First Article
                         </Link>
                       </div>
                     </td>
@@ -211,11 +207,9 @@ export default function CreatorArticlesPage() {
 
                       <td className="py-4 px-4 text-right whitespace-nowrap">
                         <div className="flex items-center justify-end gap-2">
-                          <Link href={`/creators/articles/${art.id}`}>
-                            <Button variant="outline" size="sm" className="h-8 gap-1 text-xs">
-                              <Eye className="h-3.5 w-3.5" />
-                              View
-                            </Button>
+                          <Link href={`/creators/articles/${art.id}`} className={buttonVariants({ variant: 'outline', size: 'sm', className: 'h-8 gap-1 text-xs' })}>
+                            <Eye className="h-3.5 w-3.5" />
+                            View
                           </Link>
                         </div>
                       </td>

@@ -99,6 +99,12 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
+    if (methodType === 'stripe_connect' && !/^acct_[A-Za-z0-9]{6,64}$/.test(accountIdentifier)) {
+      return NextResponse.json(
+        { error: 'Stripe Connect requires a valid Stripe Connect account ID starting with acct_.' },
+        { status: 400 }
+      );
+    }
 
     const created = await db.transaction(async (tx) => {
       const existing = await tx

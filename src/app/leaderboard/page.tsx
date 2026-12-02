@@ -14,6 +14,7 @@ export const metadata: Metadata = {
   title: 'Most Cited Experts Leaderboard',
   description:
     'Discover the highest-cited human knowledge creators powering VeraLM verified AI answers.',
+  alternates: { canonical: '/leaderboard' },
 };
 
 export default async function LeaderboardPage() {

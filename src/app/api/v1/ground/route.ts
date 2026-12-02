@@ -1,12 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { db, executeRawSQL } from '@/db/client';
-import { searchQueries } from '@/db/schema';
 import { authenticateAndMeterApiKey } from '@/lib/api-key-auth';
 import { parseJsonObject } from '@/lib/auth/request';
+import { recordQueryAndAttribution } from '@/lib/services/attribution';
 import { mapCitation, mapArticle, searchKnowledgeBase } from '@/lib/services/search';
 import type { SearchArticleUsed } from '@/types';
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function POST(request: NextRequest) {
   const keyResult = await authenticateAndMeterApiKey(request, 'ground:read');
@@ -40,49 +37,33 @@ export async function POST(request: NextRequest) {
     const articlesMap = new Map<string, SearchArticleUsed>();
     for (const row of vaultResults) {
       if (!articlesMap.has(row.article_id)) {
-        articlesMap.set(row.article_id, mapArticle(row));
+        articlesMap.set(row.article_id, mapArticle(row, sessionId));
       }
     }
     const articlesUsed = Array.from(articlesMap.values());
 
-    // Log attribution so creators earn royalties from Grounding API calls
-    try {
-      const realRows = vaultResults.filter((r) => UUID_RE.test(r.article_id));
-      const [savedQuery] = await db
-        .insert(searchQueries)
-        .values({
-          userId: keyAuth.userId,
-          sessionId,
-          queryText: query,
-          modelUsed: 'grounding-api-v1',
-          articlesCited: realRows.map((r) => r.article_id),
-          latencyMs: Date.now() - startMs,
-          revenuePeriod: new Date().toISOString().slice(0, 7),
-        })
-        .returning({ id: searchQueries.id });
-
-      if (savedQuery && realRows.length > 0) {
-        const share = 1 / realRows.length;
-        for (let idx = 0; idx < realRows.length; idx++) {
-          const row = realRows[idx];
-          await executeRawSQL(
-            `WITH target AS (SELECT creator_id FROM articles WHERE id = $2::uuid)
-             INSERT INTO article_usage_events (
-               query_id, article_id, creator_id, retrieval_rank,
-               relevance_score, contribution_weight, was_cited
-             )
-             SELECT $1::uuid, $2::uuid, creator_id, $3, $4, $5, true
-             FROM target`,
-            [savedQuery.id, row.article_id, idx + 1, row.similarity ?? 0.5, share]
-          );
-        }
-      }
-    } catch (attrErr) {
-      console.error('[Grounding API] Attribution log error:', attrErr);
-    }
+    // Record transactional attribution against verified live article_usage_events schema
+    const share = vaultResults.length > 0 ? 1 / vaultResults.length : 0;
+    const queryId = await recordQueryAndAttribution({
+      sessionId,
+      userId: keyAuth.userId,
+      queryText: query,
+      latencyMs: Date.now() - startMs,
+      modelUsed: 'grounding-api-v1',
+      wasCached: false,
+      subscriptionQuery: keyAuth.plan === 'pro',
+      rows: vaultResults.map((row, idx) => ({
+        row,
+        retrievalRank: idx + 1,
+        wasCited: true,
+        wasPrimarySource: idx === 0,
+        contributionWeight: share,
+      })),
+    });
 
     return NextResponse.json(
       {
+        query_id: queryId,
         query,
         vault_source: vaultSource,
         sources: articlesUsed,

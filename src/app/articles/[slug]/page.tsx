@@ -21,7 +21,7 @@ import {
   ChevronRight,
   UserPlus,
 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { buttonVariants } from '@/components/ui/button';
 import {
   isExternalSearchEngineReferer,
   verifyCitationToken,
@@ -30,7 +30,7 @@ import {
 import { executeRawSQL } from '@/db/client';
 import { createServerClient } from '@/lib/supabase';
 import { isValidUuid } from '@/lib/auth/request';
-import { sanitizeHttpUrl } from '@/lib/utils';
+import { cn, getSiteUrl, sanitizeHttpUrl } from '@/lib/utils';
 import { MarkdownRenderer } from '@/components/markdown-renderer';
 import { ArticleRating } from '@/components/article-rating';
 
@@ -123,7 +123,7 @@ export async function generateMetadata({
   const article = await fetchArticle(slug);
   if (!article) {
     return {
-      title: 'Verified Knowledge Source | VeraLM',
+      title: 'Verified Knowledge Source',
       description: 'Grounding knowledge vault for the VeraLM AI model.',
     };
   }
@@ -132,9 +132,14 @@ export async function generateMetadata({
     article.excerpt ||
     (article.content ? article.content.replace(/[#*_`>\[\]]/g, '').slice(0, 155).trim() + '...' : 'Verified human-authored article on VeraLM.');
 
+  const siteUrl = getSiteUrl();
+  const canonicalSlug = article.slug || slug;
   return {
-    title: `${article.title} | VeraLM`,
+    title: article.title,
     description,
+    alternates: {
+      canonical: `${siteUrl}/articles/${canonicalSlug}`,
+    },
     robots: {
       index: true,
       follow: true,
@@ -167,7 +172,12 @@ async function fetchArticle(slugOrId: string) {
         a.approved_at,
         a.created_at,
         a.composite_quality_score,
+        a.provenance_role,
+        a.original_publisher,
+        a.original_url,
+        a.license_type,
         cp.id as author_id,
+        cp.user_id as author_user_id,
         COALESCE(cp.display_name, 'Verified Contributor') as author_name,
         cp.bio as author_bio,
         cp.profile_image_url as author_avatar,
@@ -201,7 +211,7 @@ async function fetchArticle(slugOrId: string) {
     const { data } = await client
       .from('articles')
       .select(
-        'id, title, slug, content, excerpt, tags, images_json, word_count, status, approved_at, created_at, composite_quality_score, licensing_status, withdrawal_effective_at, creator_profiles(id, display_name, bio, profile_image_url, reputation_tier, reputation_score, is_active)'
+        'id, title, slug, content, excerpt, tags, images_json, word_count, status, approved_at, created_at, composite_quality_score, licensing_status, withdrawal_effective_at, provenance_role, original_publisher, original_url, license_type, creator_profiles(id, user_id, display_name, bio, profile_image_url, reputation_tier, reputation_score, is_active)'
       )
       .eq(lookupCol, slugOrId)
       .eq('status', 'approved')
@@ -219,6 +229,7 @@ async function fetchArticle(slugOrId: string) {
       if (!withdrawn && !pastWithdrawal && (!creator || creator.is_active !== false)) {
         return {
           ...record,
+          author_user_id: creator?.user_id,
           author_name: creator?.display_name || 'Verified Contributor',
           author_bio: creator?.bio,
           author_avatar: creator?.profile_image_url,
@@ -251,7 +262,7 @@ async function fetchArticle(slugOrId: string) {
   return null;
 }
 
-async function getViewerAccess(): Promise<{ isPro: boolean; isSignedInMember: boolean }> {
+async function getViewerAccess(): Promise<{ viewerId: string | null; isPro: boolean }> {
   try {
     const cookieStore = await cookies();
     const rawProUid = cookieStore.get('veralm_pro_uid')?.value;
@@ -259,14 +270,14 @@ async function getViewerAccess(): Promise<{ isPro: boolean; isSignedInMember: bo
     const uid =
       verifySignedSessionCookie(rawProUid) ||
       verifySignedSessionCookie(rawReaderUid);
-    if (!uid || !isValidUuid(uid)) return { isPro: false, isSignedInMember: false };
+    if (!uid || !isValidUuid(uid)) return { viewerId: null, isPro: false };
 
     const res = await executeRawSQL(
       `SELECT id, subscription_tier, pro_expires_at, is_active, role FROM users WHERE id = $1 LIMIT 1`,
       [uid]
     );
     const row = res?.rows?.[0];
-    if (!row || row.is_active === false) return { isPro: false, isSignedInMember: false };
+    if (!row || row.is_active === false) return { viewerId: null, isPro: false };
 
     const isAdmin = ['admin', 'superadmin'].includes(row.role);
     const isPro =
@@ -274,9 +285,9 @@ async function getViewerAccess(): Promise<{ isPro: boolean; isSignedInMember: bo
       (row.subscription_tier === 'pro' &&
         (!row.pro_expires_at || new Date(row.pro_expires_at).getTime() > Date.now()));
 
-    return { isPro, isSignedInMember: true };
+    return { viewerId: uid, isPro };
   } catch {
-    return { isPro: false, isSignedInMember: false };
+    return { viewerId: null, isPro: false };
   }
 }
 
@@ -291,13 +302,15 @@ export default async function ArticlePreviewPage({ params, searchParams }: Props
   const rawToken = token || citation_token;
   const hasValidCitation = !fromExternalSearch && verifyCitationToken(rawToken, slug);
 
-  const { isPro, isSignedInMember } = await getViewerAccess();
-  const isAuthorized = hasValidCitation || isPro || isSignedInMember;
+  const { viewerId, isPro } = await getViewerAccess();
 
   const article = await fetchArticle(slug);
   if (!article) {
     notFound();
   }
+
+  const isAuthor = Boolean(viewerId && article.author_user_id && viewerId === article.author_user_id);
+  const isAuthorized = hasValidCitation || isPro || isAuthor;
 
   const displayTitle = article.title;
 
@@ -454,8 +467,20 @@ export default async function ArticlePreviewPage({ params, searchParams }: Props
                 <div className="flex items-center gap-3 text-[11px] text-muted-foreground mt-1">
                   <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
                     <CheckCircle2 className="h-3 w-3" />
-                    Verified Contributor to VeraLM Model
+                    {article.provenance_role === 'licensed_curator'
+                      ? `Licensed Curator${article.original_publisher ? ` · Source: ${article.original_publisher}` : ''}`
+                      : 'Verified Original Creator'}
                   </span>
+                  {sanitizeHttpUrl(article.original_url) && (
+                    <a
+                      href={sanitizeHttpUrl(article.original_url)!}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-primary hover:underline"
+                    >
+                      Original Source
+                    </a>
+                  )}
                 </div>
               </div>
             </div>
@@ -508,8 +533,8 @@ export default async function ArticlePreviewPage({ params, searchParams }: Props
                 </div>
 
                 {/* Markdown Content */}
-                <article id="passage-0" className="prose dark:prose-invert max-w-none scroll-mt-24">
-                  <MarkdownRenderer content={fullContent} />
+                <article className="prose dark:prose-invert max-w-none scroll-mt-24">
+                  <MarkdownRenderer content={fullContent} passageAnchors />
                 </article>
 
                 {/* Attached Images Gallery if present */}
@@ -579,16 +604,18 @@ export default async function ArticlePreviewPage({ params, searchParams }: Props
                 </div>
 
                 <div className="flex items-center gap-3 w-full sm:w-auto">
-                  <Link href="/creators" className="w-full sm:w-auto">
-                    <Button variant="outline" size="sm" className="w-full sm:w-auto text-xs">
-                      Licensing Details
-                    </Button>
+                  <Link
+                    href="/creators"
+                    className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'w-full sm:w-auto text-xs')}
+                  >
+                    Licensing Details
                   </Link>
-                  <Link href={`/?q=${encodeURIComponent(displayTitle)}`} className="w-full sm:w-auto">
-                    <Button size="sm" className="w-full sm:w-auto gap-1.5 text-xs">
-                      <Sparkles className="h-3.5 w-3.5" />
-                      Ask VeraLM
-                    </Button>
+                  <Link
+                    href={`/?q=${encodeURIComponent(displayTitle)}`}
+                    className={cn(buttonVariants({ size: 'sm' }), 'w-full sm:w-auto gap-1.5 text-xs')}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Ask VeraLM
                   </Link>
                 </div>
               </div>
@@ -616,23 +643,22 @@ export default async function ArticlePreviewPage({ params, searchParams }: Props
                 </p>
 
                 <div className="flex flex-col sm:flex-row items-center justify-center gap-3 flex-wrap">
-                  <Link href={`/?q=${encodeURIComponent(displayTitle)}`}>
-                    <Button className="w-full sm:w-auto gap-2">
-                      <Sparkles className="h-4 w-4" />
-                      Prompt VeraLM Model on this Topic
-                    </Button>
+                  <Link
+                    href={`/?q=${encodeURIComponent(displayTitle)}`}
+                    className={cn(buttonVariants(), 'w-full sm:w-auto gap-2')}
+                  >
+                    <Sparkles className="h-4 w-4" />
+                    Prompt VeraLM Model on this Topic
                   </Link>
-                  <Link href="/register">
-                    <Button variant="secondary" className="w-full sm:w-auto gap-2">
-                      <UserPlus className="h-4 w-4" />
-                      Sign Up Free to Read
-                    </Button>
-                  </Link>
-                  <Link href="/pro">
-                    <Button variant="outline" className="w-full sm:w-auto gap-2 border-primary/30 text-primary hover:bg-primary/10">
-                      <Unlock className="h-4 w-4" />
-                      Unlock Ad-Free with VeraLM Pro
-                    </Button>
+                  <Link
+                    href="/pro"
+                    className={cn(
+                      buttonVariants({ variant: 'outline' }),
+                      'w-full sm:w-auto gap-2 border-primary/30 text-primary hover:bg-primary/10'
+                    )}
+                  >
+                    <Unlock className="h-4 w-4" />
+                    Unlock Ad-Free with VeraLM Pro
                   </Link>
                 </div>
 
@@ -663,11 +689,12 @@ export default async function ArticlePreviewPage({ params, searchParams }: Props
               Ask follow-up questions to VeraLM. The model synthesizes answers directly from this author&apos;s verified research.
             </p>
             <div className="flex justify-center gap-3">
-              <Link href={`/?q=${encodeURIComponent(displayTitle)}`}>
-                <Button className="gap-2 text-xs">
-                  <MessageSquare className="h-3.5 w-3.5" />
-                  Prompt VeraLM on This Topic
-                </Button>
+              <Link
+                href={`/?q=${encodeURIComponent(displayTitle)}`}
+                className={cn(buttonVariants(), 'gap-2 text-xs')}
+              >
+                <MessageSquare className="h-3.5 w-3.5" />
+                Prompt VeraLM on This Topic
               </Link>
             </div>
           </div>

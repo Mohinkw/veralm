@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { isValidUuid, parseJsonObject, requireUser } from '@/lib/auth/request';
-import { executeRawSQL } from '@/db/client';
+import { executeRawSQL, withTransaction } from '@/db/client';
 
 export async function GET(request: NextRequest) {
   const auth = await requireUser(request);
@@ -75,56 +75,68 @@ export async function POST(request: NextRequest) {
       typeof body.categorySlug === 'string' && body.categorySlug.trim()
         ? body.categorySlug.trim().slice(0, 80)
         : null;
-    const messages = Array.isArray(body.messages) ? body.messages.slice(-40) : [];
+    const rawMessages = Array.isArray(body.messages) ? body.messages.slice(-40) : [];
 
-    let convId = rawId;
-    if (convId) {
-      const upd = await executeRawSQL(
-        `INSERT INTO conversations (id, user_id, title, category_slug, updated_at)
-         VALUES ($1, $2, $3, $4, NOW())
-         ON CONFLICT (id) DO UPDATE SET
-           title = EXCLUDED.title,
-           category_slug = EXCLUDED.category_slug,
-           updated_at = NOW()
-         WHERE conversations.user_id = $2
-         RETURNING id`,
-        [convId, auth.user.id, title, categorySlug]
-      );
-      if (!upd?.rows?.length) {
-        return NextResponse.json({ error: 'Conversation not found.' }, { status: 404 });
-      }
-    } else {
-      const ins = await executeRawSQL(
-        `INSERT INTO conversations (user_id, title, category_slug)
-         VALUES ($1, $2, $3)
-         RETURNING id`,
-        [auth.user.id, title, categorySlug]
-      );
-      convId = ins?.rows?.[0]?.id;
-    }
+    const validMessages = rawMessages
+      .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object'))
+      .map((msg) => ({
+        role: msg.role === 'assistant' ? 'assistant' : 'user',
+        content: typeof msg.content === 'string' ? msg.content.slice(0, 30000) : '',
+        responseJson:
+          msg.response && typeof msg.response === 'object' ? JSON.stringify(msg.response) : null,
+        feedback: msg.feedback === 1 || msg.feedback === -1 ? msg.feedback : null,
+      }))
+      .filter((m) => m.content.length > 0);
 
-    if (convId && messages.length > 0) {
-      await executeRawSQL(
-        `DELETE FROM conversation_messages WHERE conversation_id = $1 AND user_id = $2`,
-        [convId, auth.user.id]
-      );
-      for (const m of messages) {
-        if (!m || typeof m !== 'object') continue;
-        const msg = m as Record<string, unknown>;
-        const role = msg.role === 'assistant' ? 'assistant' : 'user';
-        const content = typeof msg.content === 'string' ? msg.content.slice(0, 30000) : '';
-        if (!content) continue;
-        const responseJson = msg.response && typeof msg.response === 'object' ? JSON.stringify(msg.response) : null;
-        const feedback = msg.feedback === 1 || msg.feedback === -1 ? msg.feedback : null;
-        await executeRawSQL(
-          `INSERT INTO conversation_messages (conversation_id, user_id, role, content, response_json, feedback)
-           VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
-          [convId, auth.user.id, role, content, responseJson, feedback]
+    const convId = await withTransaction(async (client) => {
+      let targetConvId = rawId;
+      if (targetConvId) {
+        const upd = await client.query(
+          `INSERT INTO conversations (id, user_id, title, category_slug, updated_at)
+           VALUES ($1, $2, $3, $4, NOW())
+           ON CONFLICT (id) DO UPDATE SET
+             title = EXCLUDED.title,
+             category_slug = EXCLUDED.category_slug,
+             updated_at = NOW()
+           WHERE conversations.user_id = $2
+           RETURNING id`,
+          [targetConvId, auth.user.id, title, categorySlug]
         );
+        if (!upd.rows.length) {
+          return null;
+        }
+      } else {
+        const ins = await client.query(
+          `INSERT INTO conversations (user_id, title, category_slug)
+           VALUES ($1, $2, $3)
+           RETURNING id`,
+          [auth.user.id, title, categorySlug]
+        );
+        targetConvId = ins.rows[0]?.id ?? null;
       }
+
+      if (targetConvId && validMessages.length > 0) {
+        await client.query(
+          `DELETE FROM conversation_messages WHERE conversation_id = $1 AND user_id = $2`,
+          [targetConvId, auth.user.id]
+        );
+        for (const m of validMessages) {
+          await client.query(
+            `INSERT INTO conversation_messages (conversation_id, user_id, role, content, response_json, feedback)
+             VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
+            [targetConvId, auth.user.id, m.role, m.content, m.responseJson, m.feedback]
+          );
+        }
+      }
+
+      return targetConvId;
+    });
+
+    if (!convId) {
+      return NextResponse.json({ error: 'Conversation not found.' }, { status: 404 });
     }
 
-    return NextResponse.json({ id: convId, saved: true });
+    return NextResponse.json({ id: convId, ok: true });
   } catch (err) {
     console.error('[Conversations POST] Error:', err);
     return NextResponse.json({ error: 'Could not save conversation.' }, { status: 500 });
@@ -135,22 +147,16 @@ export async function DELETE(request: NextRequest) {
   const auth = await requireUser(request);
   if ('error' in auth) return auth.error;
 
+  const id = request.nextUrl.searchParams.get('id');
+  if (!isValidUuid(id)) {
+    return NextResponse.json({ error: 'Valid conversation id required.' }, { status: 400 });
+  }
+
   try {
-    const clearAll = request.nextUrl.searchParams.get('all') === '1';
-    const id = request.nextUrl.searchParams.get('id');
-
-    if (clearAll) {
-      await executeRawSQL(`DELETE FROM conversations WHERE user_id = $1`, [auth.user.id]);
-      return NextResponse.json({ deleted: true });
-    }
-    if (!isValidUuid(id)) {
-      return NextResponse.json({ error: 'Valid conversation id required.' }, { status: 400 });
-    }
-
-    await executeRawSQL(
-      `DELETE FROM conversations WHERE id = $1 AND user_id = $2`,
-      [id, auth.user.id]
-    );
+    await executeRawSQL(`DELETE FROM conversations WHERE id = $1 AND user_id = $2`, [
+      id,
+      auth.user.id,
+    ]);
     return NextResponse.json({ deleted: true });
   } catch (err) {
     console.error('[Conversations DELETE] Error:', err);

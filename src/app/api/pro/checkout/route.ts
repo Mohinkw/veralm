@@ -19,6 +19,31 @@ export async function POST(request: NextRequest) {
   if ('error' in parsed) return parsed.error;
 
   try {
+    const [existingAccount] = await db
+      .select({
+        subscriptionTier: users.subscriptionTier,
+        proExpiresAt: users.proExpiresAt,
+        subscriptionStatus: users.subscriptionStatus,
+      })
+      .from(users)
+      .where(eq(users.id, auth.user.id))
+      .limit(1);
+
+    const hasActivePro =
+      existingAccount?.subscriptionTier === 'pro' &&
+      existingAccount?.subscriptionStatus === 'active' &&
+      (!existingAccount.proExpiresAt || existingAccount.proExpiresAt.getTime() > Date.now());
+
+    if (hasActivePro) {
+      return NextResponse.json(
+        {
+          error: 'You already have an active VeraLM Pro subscription.',
+          portalAvailable: true,
+        },
+        { status: 409 }
+      );
+    }
+
     const body = parsed.data;
     const billingCycle = body.billingCycle === 'annual' ? 'annual' : 'monthly';
     const siteUrl = getSiteUrl();

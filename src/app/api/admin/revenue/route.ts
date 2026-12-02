@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { and, desc, eq, inArray, ne } from 'drizzle-orm';
+import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { db } from '@/db/client';
 import {
   auditLog,
@@ -8,13 +8,13 @@ import {
   creatorProfiles,
   platformRevenue,
 } from '@/db/schema';
-import { requireAdmin } from '@/lib/admin/auth';
+import { requireAdmin, requireFinanceAdmin } from '@/lib/admin/auth';
 import { isValidUuid, parseJsonObject } from '@/lib/auth/request';
 import { executeCreatorPayouts } from '@/lib/revenue/payouts';
 
 export async function GET(request: NextRequest) {
   try {
-    const auth = await requireAdmin(request);
+    const auth = await requireFinanceAdmin(request);
     if (auth.error) return auth.error;
 
     const rows = await db
@@ -73,7 +73,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const auth = await requireAdmin(request);
+    const auth = await requireFinanceAdmin(request);
     if (auth.error) return auth.error;
 
     const parsed = await parseJsonObject(request);
@@ -99,25 +99,71 @@ export async function POST(request: NextRequest) {
       const rawIds = Array.isArray(body.earningIds)
         ? body.earningIds.filter((id): id is string => typeof id === 'string' && isValidUuid(id))
         : [];
+      const payoutReference =
+        typeof body.payoutReference === 'string' ? body.payoutReference.trim().slice(0, 120) : '';
       if (rawIds.length === 0) {
         return NextResponse.json({ error: 'earningIds must contain at least one valid ID.' }, { status: 400 });
       }
-      const settled = await db
-        .update(creatorEarnings)
-        .set({ status: 'paid', paidAt: new Date() })
-        .where(and(inArray(creatorEarnings.id, rawIds), eq(creatorEarnings.status, 'pending_payout')))
-        .returning({ id: creatorEarnings.id });
+      if (payoutReference.length < 3) {
+        return NextResponse.json(
+          { error: 'payoutReference (transfer/wire batch ID, min 3 chars) is required.' },
+          { status: 400 }
+        );
+      }
 
-      await db.insert(auditLog).values({
-        actorId: auth.account.id,
-        actorRole: auth.account.role,
-        action: 'admin.payout_batch_settled',
-        entityType: 'creator_earnings',
-        entityId: settled[0]?.id ?? null,
-        metadata: { count: settled.length, earningIds: settled.map((s) => s.id) },
+      const settled = await db.transaction(async (tx) => {
+        const now = new Date();
+        const rows = await tx
+          .update(creatorEarnings)
+          .set({
+            status: 'paid',
+            paidAt: now,
+            payoutReference,
+            settledBy: auth.account.id,
+            updatedAt: now,
+          })
+          .where(and(inArray(creatorEarnings.id, rawIds), eq(creatorEarnings.status, 'pending_payout')))
+          .returning({
+            id: creatorEarnings.id,
+            creatorId: creatorEarnings.creatorId,
+            netEarnings: creatorEarnings.creatorNetEarnings,
+          });
+
+        const byCreator = new Map<string, number>();
+        for (const r of rows) {
+          const val = Number(r.netEarnings || 0);
+          if (val > 0) byCreator.set(r.creatorId, (byCreator.get(r.creatorId) ?? 0) + val);
+        }
+
+        for (const [creatorId, totalUsd] of byCreator.entries()) {
+          await tx
+            .update(creatorProfiles)
+            .set({
+              totalLifetimeEarnings: sql`${creatorProfiles.totalLifetimeEarnings} + ${totalUsd.toFixed(4)}::numeric`,
+              updatedAt: now,
+            })
+            .where(eq(creatorProfiles.id, creatorId));
+        }
+
+        if (rows.length > 0) {
+          await tx.insert(auditLog).values({
+            actorId: auth.account.id,
+            actorRole: auth.account.role,
+            action: 'admin.payout_batch_settled',
+            entityType: 'creator_earnings',
+            entityId: rows[0].id,
+            metadata: {
+              count: rows.length,
+              payoutReference,
+              earningIds: rows.map((s) => s.id),
+            },
+          });
+        }
+
+        return rows;
       });
 
-      return NextResponse.json({ settledCount: settled.length });
+      return NextResponse.json({ settledCount: settled.length, payoutReference });
     }
 
     const revenuePeriod = typeof body.revenuePeriod === 'string' ? body.revenuePeriod.trim() : '';

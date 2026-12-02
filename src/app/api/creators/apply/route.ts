@@ -6,6 +6,16 @@ import { extractClientIp, isRateLimited } from '@/lib/rate-limit';
 import { generateSlug, sanitizeHttpUrl } from '@/lib/utils';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const CANONICAL_LICENSING_AGREEMENT_V1_1 = [
+  'VeraLM Creator Licensing Agreement v1.1',
+  'Grant: Non-exclusive, revocable right for VeraLM to index, retrieve, and cite Creator submissions in grounded AI answers and API/MCP responses.',
+  'Royalty Share: 90% of Net Distributable Revenue distributed proportionally by verified query contribution weights.',
+  'Withdrawal: Creators may withdraw articles from future search & licensing with immediate search removal and 48-hour cache/archive completion.',
+].join('\n');
+const AGREEMENT_SHA256_V1_1 = crypto
+  .createHash('sha256')
+  .update(CANONICAL_LICENSING_AGREEMENT_V1_1)
+  .digest('hex');
 
 export async function POST(request: NextRequest) {
   const ip = extractClientIp(request);
@@ -79,13 +89,16 @@ export async function POST(request: NextRequest) {
 
     const userId = authData.user.id;
 
-    // Insert public.users row before creator_profiles FK
-    const { error: userRowError } = await db.from('users').insert({
-      id: userId,
-      email,
-      role: 'creator',
-      is_active: true,
-    });
+    // Ensure public.users row exists (handle_new_user trigger may have already inserted it)
+    const { error: userRowError } = await db.from('users').upsert(
+      {
+        id: userId,
+        email,
+        role: 'creator',
+        is_active: true,
+      },
+      { onConflict: 'id', ignoreDuplicates: true }
+    );
     if (userRowError) {
       await db.auth.admin.deleteUser(userId).catch(() => null);
       return NextResponse.json({ error: 'Failed to provision user record.' }, { status: 500 });
@@ -99,21 +112,27 @@ export async function POST(request: NextRequest) {
         ? Number.parseInt(String(yearsExperience), 10)
         : null;
 
+    // Upsert creator_profiles so trigger-created pending rows are updated idempotently
+    // and identity_verified stays strictly false until manual/KYC verification.
     const { data: createdProfile, error: profileError } = await db
       .from('creator_profiles')
-      .insert({
-        user_id: userId,
-        display_name: fullName.slice(0, 100),
-        slug,
-        bio: bio.slice(0, 2000),
-        country: country.slice(0, 80),
-        website_url: safeWebsite,
-        primary_categories: Array.from(new Set([primaryCategory, ...secondaryCategories])).slice(0, 8),
-        qualifications: qualifications.slice(0, 500),
-        years_of_experience: parsedYears !== null && Number.isFinite(parsedYears) ? parsedYears : null,
-        onboarding_completed: true,
-        agreed_to_terms_at: new Date().toISOString(),
-      })
+      .upsert(
+        {
+          user_id: userId,
+          display_name: fullName.slice(0, 100),
+          slug,
+          bio: bio.slice(0, 2000),
+          country: country.slice(0, 80),
+          website_url: safeWebsite,
+          primary_categories: Array.from(new Set([primaryCategory, ...secondaryCategories])).slice(0, 8),
+          qualifications: qualifications.slice(0, 500),
+          years_of_experience: parsedYears !== null && Number.isFinite(parsedYears) ? parsedYears : null,
+          identity_verified: false,
+          onboarding_completed: true,
+          agreed_to_terms_at: new Date().toISOString(),
+        },
+        { onConflict: 'user_id' }
+      )
       .select('id')
       .single();
 
@@ -126,14 +145,12 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Failed to create creator profile.' }, { status: 500 });
     }
 
-    const agreementText = `VeraLM Creator Licensing Agreement v1.1 - Accepted on ${new Date().toISOString()}`;
-    const agreementHash = crypto.createHash('sha256').update(agreementText).digest('hex');
     const cleanIp = ip === 'unknown-ip' ? null : ip;
 
     const { error: agreementError } = await db.from('licensing_agreements').insert({
       creator_id: createdProfile.id,
       agreement_version: 'v1.1',
-      agreement_text_hash: agreementHash,
+      agreement_text_hash: AGREEMENT_SHA256_V1_1,
       ip_address: cleanIp,
       user_agent: (request.headers.get('user-agent') || 'unknown').slice(0, 500),
       is_current: true,

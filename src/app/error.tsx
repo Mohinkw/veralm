@@ -3,7 +3,7 @@
 import { useEffect } from 'react';
 import Link from 'next/link';
 import * as Sentry from '@sentry/nextjs';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 
 export default function GlobalError({
   error,
@@ -26,8 +26,8 @@ export default function GlobalError({
         </p>
         <div className="flex items-center justify-center gap-3">
           <Button onClick={reset}>Try Again</Button>
-          <Link href="/">
-            <Button variant="outline">Home</Button>
+          <Link href="/" className={buttonVariants({ variant: 'outline' })}>
+            Home
           </Link>
         </div>
       </div>

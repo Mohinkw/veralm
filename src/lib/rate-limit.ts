@@ -62,11 +62,12 @@ function checkInMemoryRateLimit(
 
 /**
  * Distributed fixed-window rate limit via Upstash Redis REST API when configured;
- * automatically falls back to bounded in-memory rate limiting in local/dev environments.
+ * automatically falls back to bounded in-memory rate limiting (or fails closed when requested).
  */
 export async function isRateLimited(
   key: string,
-  maxRequests = MAX_REQUESTS_PER_WINDOW
+  maxRequests = MAX_REQUESTS_PER_WINDOW,
+  options?: { failClosedOnRedisError?: boolean }
 ): Promise<boolean> {
   const redisUrl = process.env.UPSTASH_REDIS_REST_URL;
   const redisToken = process.env.UPSTASH_REDIS_REST_TOKEN;
@@ -95,12 +96,18 @@ export async function isRateLimited(
           return count > maxRequests;
         }
       }
+      if (options?.failClosedOnRedisError) {
+        return true;
+      }
     } catch (err) {
-      console.warn('[RateLimit] Upstash Redis unavailable, using in-memory fallback:', err);
+      console.warn('[RateLimit] Upstash Redis unavailable:', err);
+      if (options?.failClosedOnRedisError) {
+        return true;
+      }
     }
   }
 
-  return checkInMemoryRateLimit(key, Date.now(), RATE_LIMIT_WINDOW_MS, maxRequests);
+  return checkInMemoryRateLimit(safeKey, Date.now(), RATE_LIMIT_WINDOW_MS, maxRequests);
 }
 
 export function resetInMemoryRateLimitForTests(): void {

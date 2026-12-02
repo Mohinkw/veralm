@@ -11,13 +11,13 @@ import {
   Sparkles,
   Trophy,
 } from 'lucide-react';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, or } from 'drizzle-orm';
 import { db } from '@/db/client';
 import { articles, categories, creatorProfiles } from '@/db/schema';
-import { Button } from '@/components/ui/button';
+import { buttonVariants } from '@/components/ui/button';
 import { AdSlot } from '@/components/ad-slot';
 import { Navbar } from '@/components/navbar';
-import { getSiteUrl, safeJsonLd, sanitizeHttpUrl } from '@/lib/utils';
+import { cn, getSiteUrl, safeJsonLd, sanitizeHttpUrl } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
 
@@ -63,7 +63,14 @@ async function getCreatorWithArticles(slug: string) {
     })
     .from(articles)
     .leftJoin(categories, eq(articles.categoryId, categories.id))
-    .where(and(eq(articles.creatorId, creator.id), eq(articles.status, 'approved')))
+    .where(
+      and(
+        eq(articles.creatorId, creator.id),
+        eq(articles.status, 'approved'),
+        eq(articles.licensingStatus, 'active'),
+        or(isNull(articles.withdrawalEffectiveAt), gt(articles.withdrawalEffectiveAt, new Date()))
+      )
+    )
     .orderBy(desc(articles.totalQueryContributions), desc(articles.approvedAt))
     .limit(40);
 
@@ -74,7 +81,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
   const data = await getCreatorWithArticles(slug);
   if (!data) {
-    return { title: 'Creator Not Found | VeraLM' };
+    return { title: 'Creator Not Found' };
   }
 
   const { creator } = data;
@@ -88,7 +95,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     description,
     alternates: { canonical: `${siteUrl}/creators/${creator.slug}` },
     openGraph: {
-      title: `${creator.displayName} | VeraLM Verified Creator`,
+      title: `${creator.displayName} — Verified Creator`,
       description,
       url: `${siteUrl}/creators/${creator.slug}`,
       type: 'profile',
@@ -266,11 +273,12 @@ export default async function PublicCreatorProfilePage({ params }: Props) {
                         </div>
                       </div>
 
-                      <Link href={`/?q=${encodeURIComponent(art.title)}`} className="shrink-0">
-                        <Button size="sm" variant="outline" className="text-xs gap-1.5">
-                          <Sparkles className="h-3.5 w-3.5" />
-                          Query AI
-                        </Button>
+                      <Link
+                        href={`/?q=${encodeURIComponent(art.title)}`}
+                        className={cn(buttonVariants({ size: 'sm', variant: 'outline' }), 'shrink-0 text-xs gap-1.5')}
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        Query AI
                       </Link>
                     </div>
 

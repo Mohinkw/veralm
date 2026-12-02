@@ -44,10 +44,10 @@ export default function AboutPage() {
               <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">Pillar 1</span>
               <h3 className="text-xl font-bold mt-1 mb-3">Publisher Network</h3>
               <p className="text-sm text-muted-foreground leading-relaxed mb-6">
-                Expert creators and niche bloggers submit exclusive, high-value articles. Every submission undergoes automated plagiarism checks, AI-detection tests, and editorial quality scoring.
+                Expert creators and niche bloggers submit original, high-value articles. Every submission undergoes automated plagiarism checks, AI-detection tests, and editorial quality scoring.
               </p>
               <ul className="text-xs space-y-2 text-foreground/80">
-                <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-green-500" /> Exclusive AI search licensing</li>
+                <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-green-500" /> Non-exclusive AI search licensing</li>
                 <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-green-500" /> Multi-factor originality verification</li>
                 <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-green-500" /> Transparent reputation scoring</li>
               </ul>
@@ -76,10 +76,10 @@ export default function AboutPage() {
               <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">Pillar 3</span>
               <h3 className="text-xl font-bold mt-1 mb-3">Frontier Grounded AI Model</h3>
               <p className="text-sm text-muted-foreground leading-relaxed mb-6">
-                Users prompt the VeraLM AI model and receive accurate, hallucination-free intelligence synthesized directly from verified creator publications. Every cited piece of knowledge attributes royalties back to its author.
+                Users prompt the VeraLM AI model and receive source-grounded intelligence with inline citations synthesized from verified creator publications. Every cited piece of knowledge attributes royalties back to its author.
               </p>
               <ul className="text-xs space-y-2 text-foreground/80">
-                <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-green-500" /> 100% cited answers with sources</li>
+                <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-green-500" /> Source-cited grounded answers</li>
                 <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-green-500" /> Automated attribution logging</li>
                 <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-green-500" /> Up to 90% net royalty pool share</li>
               </ul>
@@ -186,15 +186,15 @@ export default function AboutPage() {
             {[
               {
                 q: "How does VeraLM protect my article from unauthorized copying?",
-                a: "Full articles are never rendered on public web pages. Only our isolated RAG system and vector index query the content to synthesize answers. Search users only see summarized responses and a brief 200-character preview citation."
+                a: "Public search visitors and unauthenticated crawlers see only metadata and short verified excerpts. Full article bodies are protected behind temporary Citation Passes for cited answers or active VeraLM Pro memberships."
               },
               {
                 q: "What types of articles qualify for the knowledge vault?",
-                a: "We accept in-depth, authoritative guides, technical tutorials, expert analyses, and original research. Submissions must score at least 70% on our composite quality score (high originality, low AI probability, strong informational depth)."
+                a: "We accept in-depth, authoritative guides, technical tutorials, expert analyses, and original research. Submissions must pass originality, AI-probability, and informational-depth checks (at least 70% composite quality score)."
               },
               {
                 q: "Can I publish articles that are already on my personal blog?",
-                a: "VeraLM requires an exclusive AI search license. While you retain full moral copyright, your article cannot be licensed to competing AI training scrapers. You can syndicate summaries or cross-link from your site."
+                a: "Yes. VeraLM operates under a non-exclusive AI search and grounding license — you retain 100% copyright ownership and remain free to publish the same or updated work on your personal blog, Substack, or elsewhere."
               },
               {
                 q: "How are citations determined in search answers?",
@@ -226,7 +226,7 @@ export default function AboutPage() {
 
       {/* Footer */}
       <footer className="py-8 text-center text-xs text-muted-foreground border-t border-border">
-        © 2026 VeraLM Inc. AI-Powered Exclusive Content Publishing & Knowledge Search Platform.
+        © 2026 VeraLM Inc. AI-Powered Creator-Licensed Content Publishing &amp; Knowledge Search Platform.
       </footer>
     </div>
   );
