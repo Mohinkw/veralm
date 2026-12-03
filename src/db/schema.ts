@@ -489,12 +489,58 @@ export const apiCreditTransactions = pgTable('api_credit_transactions', {
   txType: text('tx_type').notNull(),
   description: text('description'),
   stripeSessionId: text('stripe_session_id').unique(),
+  paymentIntentId: text('payment_intent_id'),
+  providerRefundId: text('provider_refund_id'),
   provider: text('provider').default('stripe').notNull(),
   providerEventId: text('provider_event_id'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 }, (table) => ({
   userCreatedIdx: index('idx_api_credit_tx_user_created').on(table.userId, table.createdAt),
 }));
+
+// Immutable Payout Batches & Items
+export const payoutBatches = pgTable('payout_batches', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  revenuePeriod: text('revenue_period').notNull(),
+  payoutReference: text('payout_reference').notNull(),
+  settledBy: uuid('settled_by').references(() => users.id, { onDelete: 'set null' }),
+  totalAmountUsd: decimal('total_amount_usd', { precision: 12, scale: 4 }).default('0').notNull(),
+  itemCount: integer('item_count').default(0).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const payoutItems = pgTable('payout_items', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  batchId: uuid('batch_id').notNull().references(() => payoutBatches.id, { onDelete: 'cascade' }),
+  earningId: uuid('earning_id').unique().notNull().references(() => creatorEarnings.id),
+  creatorId: uuid('creator_id').notNull().references(() => creatorProfiles.id),
+  amountUsd: decimal('amount_usd', { precision: 12, scale: 4 }).notNull(),
+  methodType: text('method_type').notNull(),
+  destinationSnapshot: jsonb('destination_snapshot').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+// Pre-verification Creator Applications
+export const creatorApplications = pgTable('creator_applications', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  email: text('email').notNull(),
+  fullName: text('full_name').notNull(),
+  country: text('country').notNull(),
+  websiteUrl: text('website_url'),
+  bio: text('bio').notNull(),
+  primaryCategories: text('primary_categories').array().default([]).notNull(),
+  qualifications: text('qualifications').notNull(),
+  yearsOfExperience: integer('years_of_experience'),
+  agreementVersion: text('agreement_version').notNull(),
+  agreementTextHash: text('agreement_text_hash').notNull(),
+  tokenHash: text('token_hash').unique().notNull(),
+  status: text('status').default('pending_verification').notNull(),
+  ipAddress: inet('ip_address'),
+  userAgent: text('user_agent'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  verifiedAt: timestamp('verified_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
 
 // Idempotent Webhook Event Ledger
 export const processedWebhookEvents = pgTable('processed_webhook_events', {

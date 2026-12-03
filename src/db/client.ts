@@ -4,10 +4,13 @@ import * as schema from './schema';
 
 const caCert = process.env.DATABASE_CA_CERT?.replace(/\\n/g, '\n');
 
+const connectionString = process.env.DATABASE_URL?.trim();
+if (!connectionString && process.env.NODE_ENV === 'production') {
+  throw new Error('[DB] DATABASE_URL must be configured in production.');
+}
+
 const pool = new Pool({
-  connectionString:
-    process.env.DATABASE_URL ||
-    process.env.NEXT_PUBLIC_SUPABASE_URL?.replace('https://', 'postgresql://postgres:') + '/postgres',
+  connectionString: connectionString || 'postgresql://postgres:postgres@127.0.0.1:5432/postgres',
   ssl: caCert
     ? { ca: caCert, rejectUnauthorized: true }
     : process.env.NODE_ENV === 'production'

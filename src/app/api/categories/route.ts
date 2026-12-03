@@ -14,7 +14,12 @@ export async function GET() {
         slug: categories.slug,
         description: categories.description,
         sortOrder: categories.sortOrder,
-        articleCount: sql<number>`COUNT(${articles.id}) FILTER (WHERE ${articles.status} = 'approved')::int`,
+        articleCount: sql<number>`COUNT(${articles.id}) FILTER (
+          WHERE ${articles.status} = 'approved'
+            AND ${articles.licensingStatus} = 'active'
+            AND (${articles.withdrawalEffectiveAt} IS NULL OR ${articles.withdrawalEffectiveAt} > NOW())
+            AND (${articles.expiresAt} IS NULL OR ${articles.expiresAt} > NOW())
+        )::int`,
       })
       .from(categories)
       .leftJoin(articles, eq(articles.categoryId, categories.id))

@@ -34,8 +34,8 @@ const AI_PATTERNS = [
 
 function escapeXmlTagContent(text: string): string {
   return text
-    .replace(/<\/submission_title>/gi, '&lt;/submission_title&gt;')
-    .replace(/<\/submission_content>/gi, '&lt;/submission_content&gt;');
+    .replace(/<(\/?submission_title)>/gi, '&lt;$1&gt;')
+    .replace(/<(\/?submission_content)>/gi, '&lt;$1&gt;');
 }
 
 /**
@@ -196,6 +196,10 @@ Respond ONLY with JSON:
     // Fail closed: never auto-approve without a completed editorial LLM evaluation
     verdict = 'review_required';
     flaggedSignals.push('Automated editorial LLM evaluation unavailable; routed to human review queue.');
+  } else if (content.length > 12000) {
+    // Long submissions exceed the 12k audit sample window and require human editorial verification
+    verdict = 'review_required';
+    flaggedSignals.push('Article exceeds automated audit length window; routed to human review queue.');
   } else if (finalQuality < 70 || finalAiProb > 75 || finalOriginality < 60) {
     verdict = 'review_required';
   } else {

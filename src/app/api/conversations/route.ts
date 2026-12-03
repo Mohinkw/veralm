@@ -147,12 +147,17 @@ export async function DELETE(request: NextRequest) {
   const auth = await requireUser(request);
   if ('error' in auth) return auth.error;
 
+  const clearAll = request.nextUrl.searchParams.get('all') === '1';
   const id = request.nextUrl.searchParams.get('id');
-  if (!isValidUuid(id)) {
-    return NextResponse.json({ error: 'Valid conversation id required.' }, { status: 400 });
+  if (!clearAll && !isValidUuid(id)) {
+    return NextResponse.json({ error: 'Valid conversation id or all=1 required.' }, { status: 400 });
   }
 
   try {
+    if (clearAll) {
+      await executeRawSQL(`DELETE FROM conversations WHERE user_id = $1`, [auth.user.id]);
+      return NextResponse.json({ deleted: true, clearedAll: true });
+    }
     await executeRawSQL(`DELETE FROM conversations WHERE id = $1 AND user_id = $2`, [
       id,
       auth.user.id,

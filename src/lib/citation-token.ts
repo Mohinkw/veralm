@@ -3,12 +3,15 @@ import crypto from 'crypto';
 const EPHEMERAL_FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
 
 function getSigningSecret(): string {
-  return (
-    process.env.CITATION_SECRET ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.SUPABASE_JWT_SECRET ||
-    EPHEMERAL_FALLBACK_SECRET
-  );
+  const secret =
+    process.env.CITATION_SECRET?.trim() ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
+    process.env.SUPABASE_JWT_SECRET?.trim();
+  if (secret) return secret;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('[CitationToken] CITATION_SECRET (or SUPABASE_SERVICE_ROLE_KEY) must be configured in production.');
+  }
+  return EPHEMERAL_FALLBACK_SECRET;
 }
 
 /**

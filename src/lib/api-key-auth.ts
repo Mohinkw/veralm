@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { and, eq, gte, sql } from 'drizzle-orm';
+import { and, eq, gte, lt, or, sql } from 'drizzle-orm';
 import { db } from '@/db/client';
 import { apiCreditTransactions, apiKeys, users } from '@/db/schema';
 import { extractClientIp } from '@/lib/rate-limit';
@@ -61,6 +61,10 @@ export interface AuthenticatedApiKey {
   headers: Record<string, string>;
 }
 
+/**
+ * Authenticates a `vlm_live_...` key and atomically meters quota/wallet inside a single
+ * database transaction, preventing TOCTOU burst bypasses and partial wallet/ledger writes.
+ */
 export async function authenticateAndMeterApiKey(
   request: NextRequest,
   requiredScope: ApiScope
@@ -78,83 +82,84 @@ export async function authenticateAndMeterApiKey(
   const keyHash = crypto.createHash('sha256').update(rawKey).digest('hex');
   const clientIp = extractClientIp(request);
   const now = new Date();
+  const currentHourStart = new Date(Math.floor(now.getTime() / (60 * 60 * 1000)) * 60 * 60 * 1000);
+  const nextMonthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
 
-  const [row] = await db
-    .select({
-      key: apiKeys,
-      user: {
-        id: users.id,
-        isActive: users.isActive,
-        subscriptionTier: users.subscriptionTier,
-        proExpiresAt: users.proExpiresAt,
-        lastSignIn: users.lastSignIn,
-        apiCreditBalanceCents: users.apiCreditBalanceCents,
-      },
-    })
-    .from(apiKeys)
-    .innerJoin(users, eq(apiKeys.userId, users.id))
-    .where(eq(apiKeys.keyHash, keyHash))
-    .limit(1);
+  const txResult = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select({
+        key: apiKeys,
+        user: {
+          id: users.id,
+          isActive: users.isActive,
+          subscriptionTier: users.subscriptionTier,
+          proExpiresAt: users.proExpiresAt,
+          lastSignIn: users.lastSignIn,
+          apiCreditBalanceCents: users.apiCreditBalanceCents,
+        },
+      })
+      .from(apiKeys)
+      .innerJoin(users, eq(apiKeys.userId, users.id))
+      .where(eq(apiKeys.keyHash, keyHash))
+      .limit(1);
 
-  if (!row) {
-    return { error: NextResponse.json({ error: 'API key not found.' }, { status: 401 }) };
-  }
-
-  const { key, user } = row;
-  if (!user.isActive) {
-    return { error: NextResponse.json({ error: 'Account is suspended.' }, { status: 403 }) };
-  }
-
-  // 30-day account login inactivity auto-disable guardrail
-  const lastLoginRef = user.lastSignIn ?? key.createdAt;
-  if (now.getTime() - lastLoginRef.getTime() > INACTIVITY_DISABLE_MS) {
-    if (key.isActive) {
-      await db
-        .update(apiKeys)
-        .set({ isActive: false, disabledReason: 'inactive_account_30d' })
-        .where(eq(apiKeys.id, key.id));
+    if (!row) {
+      return { error: NextResponse.json({ error: 'API key not found.' }, { status: 401 }) };
     }
-    return {
-      error: NextResponse.json(
-        {
-          error:
-            'API key disabled: this account has not signed in within the last 30 days. Sign in to VeraLM to re-activate your key.',
-          code: 'inactive_account_30d',
-        },
-        { status: 401 }
-      ),
-    };
-  }
 
-  if (!key.isActive) {
-    return {
-      error: NextResponse.json(
-        {
-          error:
-            key.disabledReason === 'inactive_account_30d'
-              ? 'API key disabled due to 30+ days of account inactivity. Re-enable it in /developers.'
-              : 'API key is disabled or revoked.',
-        },
-        { status: 401 }
-      ),
-    };
-  }
+    const { key, user } = row;
+    if (!user.isActive) {
+      return { error: NextResponse.json({ error: 'Account is suspended.' }, { status: 403 }) };
+    }
 
-  if (key.expiresAt && key.expiresAt <= now) {
-    return { error: NextResponse.json({ error: 'API key has expired.' }, { status: 401 }) };
-  }
+    const lastLoginRef = user.lastSignIn ?? key.createdAt;
+    if (now.getTime() - lastLoginRef.getTime() > INACTIVITY_DISABLE_MS) {
+      if (key.isActive) {
+        await tx
+          .update(apiKeys)
+          .set({ isActive: false, disabledReason: 'inactive_account_30d' })
+          .where(eq(apiKeys.id, key.id));
+      }
+      return {
+        error: NextResponse.json(
+          {
+            error:
+              'API key disabled: this account has not signed in within the last 30 days. Sign in to VeraLM to re-activate your key.',
+            code: 'inactive_account_30d',
+          },
+          { status: 401 }
+        ),
+      };
+    }
 
-  if (Array.isArray(key.scopes) && !key.scopes.includes(requiredScope)) {
-    return {
-      error: NextResponse.json(
-        { error: `API key lacks required scope: ${requiredScope}` },
-        { status: 403 }
-      ),
-    };
-  }
+    if (!key.isActive) {
+      return {
+        error: NextResponse.json(
+          {
+            error:
+              key.disabledReason === 'inactive_account_30d'
+                ? 'API key disabled due to 30+ days of account inactivity. Re-enable it in /developers.'
+                : 'API key is disabled or revoked.',
+          },
+          { status: 401 }
+        ),
+      };
+    }
 
-  if (Array.isArray(key.allowedIps) && key.allowedIps.length > 0) {
-    if (!key.allowedIps.includes(clientIp)) {
+    if (key.expiresAt && key.expiresAt <= now) {
+      return { error: NextResponse.json({ error: 'API key has expired.' }, { status: 401 }) };
+    }
+
+    if (Array.isArray(key.scopes) && !key.scopes.includes(requiredScope)) {
+      return {
+        error: NextResponse.json(
+          { error: `API key lacks required scope: ${requiredScope}` },
+          { status: 403 }
+        ),
+      };
+    }
+
+    if (Array.isArray(key.allowedIps) && key.allowedIps.length > 0 && !key.allowedIps.includes(clientIp)) {
       return {
         error: NextResponse.json(
           { error: 'Request IP is not authorized for this API key.' },
@@ -162,45 +167,139 @@ export async function authenticateAndMeterApiKey(
         ),
       };
     }
-  }
 
-  // Compute current hourly and monthly usage with automatic window rollovers
-  const hourElapsed = now.getTime() - key.hourlyWindowStart.getTime() >= 60 * 60 * 1000;
-  const currentHourlyUsed = hourElapsed ? 0 : key.hourlyRequestsUsed;
-  const nextHourlyStart = hourElapsed
-    ? new Date(Math.floor(now.getTime() / (60 * 60 * 1000)) * 60 * 60 * 1000)
-    : key.hourlyWindowStart;
+    const limits = resolvePlanLimits({
+      subscriptionTier: user.subscriptionTier,
+      proExpiresAt: user.proExpiresAt,
+      keyTier: key.tier,
+      now,
+    });
 
-  const monthResetDue = now >= key.quotaResetAt;
-  const currentMonthlyUsed = monthResetDue ? 0 : key.requestsUsed;
-  const nextQuotaReset = monthResetDue
-    ? new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1))
-    : key.quotaResetAt;
+    const hourThreshold = new Date(now.getTime() - 60 * 60 * 1000);
+    const effectiveHourlyExpr = sql<number>`CASE WHEN ${apiKeys.hourlyWindowStart} <= ${hourThreshold} THEN 0 ELSE ${apiKeys.hourlyRequestsUsed} END`;
+    const effectiveMonthlyExpr = sql<number>`CASE WHEN ${apiKeys.quotaResetAt} <= ${now} THEN 0 ELSE ${apiKeys.requestsUsed} END`;
 
-  const limits = resolvePlanLimits({
-    subscriptionTier: user.subscriptionTier,
-    proExpiresAt: user.proExpiresAt,
-    keyTier: key.tier,
-    now,
-  });
+    // 1. Try atomic plan-quota increment first (if not PAYG-only)
+    if (limits.plan !== 'payg') {
+      const planWhere = [
+        eq(apiKeys.id, key.id),
+        eq(apiKeys.isActive, true),
+        sql`(${effectiveHourlyExpr}) < ${limits.hourlyLimit}`,
+      ];
+      if (limits.monthlyLimit !== null) {
+        planWhere.push(sql`(${effectiveMonthlyExpr}) < ${limits.monthlyLimit}`);
+      }
 
-  const withinPlanHourly = currentHourlyUsed < limits.hourlyLimit;
-  const withinPlanMonthly =
-    limits.monthlyLimit === null || currentMonthlyUsed < limits.monthlyLimit;
+      const [metered] = await tx
+        .update(apiKeys)
+        .set({
+          hourlyRequestsUsed: sql`(${effectiveHourlyExpr}) + 1`,
+          hourlyWindowStart: sql`CASE WHEN ${apiKeys.hourlyWindowStart} <= ${hourThreshold} THEN ${currentHourStart} ELSE ${apiKeys.hourlyWindowStart} END`,
+          requestsUsed: sql`(${effectiveMonthlyExpr}) + 1`,
+          quotaResetAt: sql`CASE WHEN ${apiKeys.quotaResetAt} <= ${now} THEN ${nextMonthStart} ELSE ${apiKeys.quotaResetAt} END`,
+          lastUsedAt: now,
+          lastUsedIp: clientIp !== 'unknown-ip' ? clientIp : null,
+        })
+        .where(and(...planWhere))
+        .returning({
+          requestsUsed: apiKeys.requestsUsed,
+          hourlyRequestsUsed: apiKeys.hourlyRequestsUsed,
+        });
 
-  let billedToWallet = false;
-  let updatedBalanceCents = user.apiCreditBalanceCents;
+      if (metered) {
+        return {
+          auth: {
+            keyId: key.id,
+            keyPrefix: key.keyPrefix,
+            userId: user.id,
+            plan: limits.plan,
+            billedToWallet: false,
+            requestsUsed: metered.requestsUsed,
+            monthlyLimit: limits.monthlyLimit,
+            hourlyUsed: metered.hourlyRequestsUsed,
+            hourlyLimit: limits.hourlyLimit,
+            creditBalanceCents: user.apiCreditBalanceCents,
+          },
+        };
+      }
+    }
 
-  if (limits.plan === 'payg') {
-    if (!withinPlanHourly) {
+    // 2. PAYG or wallet overflow: atomically check burst cap + deduct wallet + write ledger
+    const [meteredPayg] = await tx
+      .update(apiKeys)
+      .set({
+        hourlyRequestsUsed: sql`(${effectiveHourlyExpr}) + 1`,
+        hourlyWindowStart: sql`CASE WHEN ${apiKeys.hourlyWindowStart} <= ${hourThreshold} THEN ${currentHourStart} ELSE ${apiKeys.hourlyWindowStart} END`,
+        requestsUsed: sql`(${effectiveMonthlyExpr}) + 1`,
+        quotaResetAt: sql`CASE WHEN ${apiKeys.quotaResetAt} <= ${now} THEN ${nextMonthStart} ELSE ${apiKeys.quotaResetAt} END`,
+        lastUsedAt: now,
+        lastUsedIp: clientIp !== 'unknown-ip' ? clientIp : null,
+      })
+      .where(
+        and(
+          eq(apiKeys.id, key.id),
+          eq(apiKeys.isActive, true),
+          sql`(${effectiveHourlyExpr}) < ${PAYG_HOURLY_LIMIT}`
+        )
+      )
+      .returning({
+        requestsUsed: apiKeys.requestsUsed,
+        hourlyRequestsUsed: apiKeys.hourlyRequestsUsed,
+      });
+
+    if (!meteredPayg) {
       return {
         error: NextResponse.json(
-          { error: `Pay-as-you-go hourly burst limit (${PAYG_HOURLY_LIMIT}/hour) reached.` },
+          { error: `Hourly burst rate limit (${PAYG_HOURLY_LIMIT}/hour) reached.` },
           { status: 429, headers: { 'Retry-After': '3600' } }
         ),
       };
     }
-    if (user.apiCreditBalanceCents < API_REQUEST_COST_CENTS) {
+
+    const [deducted] = await tx
+      .update(users)
+      .set({
+        apiCreditBalanceCents: sql`${users.apiCreditBalanceCents} - ${API_REQUEST_COST_CENTS}`,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(users.id, user.id),
+          eq(users.isActive, true),
+          gte(users.apiCreditBalanceCents, API_REQUEST_COST_CENTS)
+        )
+      )
+      .returning({ balance: users.apiCreditBalanceCents });
+
+    if (!deducted) {
+      // Throw inside transaction to roll back key counter increment cleanly
+      throw new Error(limits.plan === 'payg' ? 'INSUFFICIENT_WALLET' : 'QUOTA_EXCEEDED_NO_WALLET');
+    }
+
+    await tx.insert(apiCreditTransactions).values({
+      userId: user.id,
+      amountCents: -API_REQUEST_COST_CENTS,
+      balanceAfterCents: deducted.balance,
+      txType: 'api_usage',
+      description: `API request (${key.keyPrefix}...)`,
+    });
+
+    return {
+      auth: {
+        keyId: key.id,
+        keyPrefix: key.keyPrefix,
+        userId: user.id,
+        plan: limits.plan,
+        billedToWallet: true,
+        requestsUsed: meteredPayg.requestsUsed,
+        monthlyLimit: limits.monthlyLimit,
+        hourlyUsed: meteredPayg.hourlyRequestsUsed,
+        hourlyLimit: PAYG_HOURLY_LIMIT,
+        creditBalanceCents: deducted.balance,
+      },
+    };
+  }).catch((err: unknown) => {
+    if (err instanceof Error && err.message === 'INSUFFICIENT_WALLET') {
       return {
         error: NextResponse.json(
           { error: 'Insufficient API wallet balance. Load funds in /developers to continue.' },
@@ -208,121 +307,34 @@ export async function authenticateAndMeterApiKey(
         ),
       };
     }
-    billedToWallet = true;
-  } else if (!withinPlanHourly || !withinPlanMonthly) {
-    // Allow seamless Pay-As-You-Go wallet overflow if user has loaded funds
-    if (
-      user.apiCreditBalanceCents >= API_REQUEST_COST_CENTS &&
-      currentHourlyUsed < PAYG_HOURLY_LIMIT
-    ) {
-      billedToWallet = true;
-    } else {
-      const reason = !withinPlanMonthly
-        ? `Monthly ${limits.plan} quota (${limits.monthlyLimit}/month) reached.`
-        : `Hourly ${limits.plan} rate limit (${limits.hourlyLimit}/hour) reached.`;
+    if (err instanceof Error && err.message === 'QUOTA_EXCEEDED_NO_WALLET') {
       return {
         error: NextResponse.json(
-          {
-            error: `${reason} Upgrade to Pro or load API credits in /developers for unlimited usage.`,
-            plan: limits.plan,
-            hourly_limit: limits.hourlyLimit,
-            monthly_limit: limits.monthlyLimit,
-          },
-          {
-            status: 429,
-            headers: {
-              'Retry-After': !withinPlanHourly ? '3600' : '86400',
-              'X-RateLimit-Limit-Hour': String(limits.hourlyLimit),
-              'X-RateLimit-Remaining-Hour': String(Math.max(0, limits.hourlyLimit - currentHourlyUsed)),
-              'X-RateLimit-Limit-Month': String(limits.monthlyLimit ?? 'unlimited'),
-              'X-RateLimit-Remaining-Month':
-                limits.monthlyLimit === null
-                  ? 'unlimited'
-                  : String(Math.max(0, limits.monthlyLimit - currentMonthlyUsed)),
-            },
-          }
+          { error: 'Plan quota reached. Upgrade to Pro or load API credits in /developers for overflow.' },
+          { status: 429, headers: { 'Retry-After': '3600' } }
         ),
       };
     }
+    throw err;
+  });
+
+  if (!('auth' in txResult) || !txResult.auth) {
+    return { error: txResult.error! };
   }
-
-  if (billedToWallet) {
-    const deducted = await db
-      .update(users)
-      .set({
-        apiCreditBalanceCents: sql`${users.apiCreditBalanceCents} - ${API_REQUEST_COST_CENTS}`,
-        updatedAt: now,
-      })
-      .where(
-        and(eq(users.id, user.id), gte(users.apiCreditBalanceCents, API_REQUEST_COST_CENTS))
-      )
-      .returning({ balance: users.apiCreditBalanceCents });
-
-    if (deducted.length === 0) {
-      return {
-        error: NextResponse.json(
-          { error: 'Insufficient API wallet balance. Load funds in /developers.' },
-          { status: 402 }
-        ),
-      };
-    }
-    updatedBalanceCents = deducted[0].balance;
-
-    await db
-      .insert(apiCreditTransactions)
-      .values({
-        userId: user.id,
-        amountCents: -API_REQUEST_COST_CENTS,
-        balanceAfterCents: updatedBalanceCents,
-        txType: 'api_usage',
-        description: `API request (${key.keyPrefix}...)`,
-      })
-      .catch(() => null);
-  }
-
-  const newMonthlyUsed = currentMonthlyUsed + 1;
-  const newHourlyUsed = currentHourlyUsed + 1;
-
-  await db
-    .update(apiKeys)
-    .set({
-      requestsUsed: newMonthlyUsed,
-      quotaResetAt: nextQuotaReset,
-      hourlyRequestsUsed: newHourlyUsed,
-      hourlyWindowStart: nextHourlyStart,
-      lastUsedAt: now,
-      lastUsedIp: clientIp !== 'unknown-ip' ? clientIp : null,
-    })
-    .where(eq(apiKeys.id, key.id));
+  const authInfo = txResult.auth;
 
   const headers: Record<string, string> = {
     'Cache-Control': 'private, no-store',
-    'X-RateLimit-Limit-Hour': String(billedToWallet ? PAYG_HOURLY_LIMIT : limits.hourlyLimit),
-    'X-RateLimit-Remaining-Hour': String(
-      Math.max(0, (billedToWallet ? PAYG_HOURLY_LIMIT : limits.hourlyLimit) - newHourlyUsed)
-    ),
+    'X-RateLimit-Limit-Hour': String(authInfo.hourlyLimit),
+    'X-RateLimit-Remaining-Hour': String(Math.max(0, authInfo.hourlyLimit - authInfo.hourlyUsed)),
     'X-RateLimit-Limit-Month':
-      limits.monthlyLimit === null ? 'unlimited' : String(limits.monthlyLimit),
+      authInfo.monthlyLimit === null ? 'unlimited' : String(authInfo.monthlyLimit),
     'X-RateLimit-Remaining-Month':
-      limits.monthlyLimit === null
+      authInfo.monthlyLimit === null
         ? 'unlimited'
-        : String(Math.max(0, limits.monthlyLimit - newMonthlyUsed)),
-    'X-Credit-Balance-Cents': String(updatedBalanceCents),
+        : String(Math.max(0, authInfo.monthlyLimit - authInfo.requestsUsed)),
+    'X-Credit-Balance-Cents': String(authInfo.creditBalanceCents),
   };
 
-  return {
-    auth: {
-      keyId: key.id,
-      keyPrefix: key.keyPrefix,
-      userId: user.id,
-      plan: limits.plan,
-      billedToWallet,
-      requestsUsed: newMonthlyUsed,
-      monthlyLimit: limits.monthlyLimit,
-      hourlyUsed: newHourlyUsed,
-      hourlyLimit: billedToWallet ? PAYG_HOURLY_LIMIT : limits.hourlyLimit,
-      creditBalanceCents: updatedBalanceCents,
-      headers,
-    },
-  };
+  return { auth: { ...authInfo, headers } };
 }

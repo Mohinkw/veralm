@@ -253,7 +253,7 @@ test('fuseHybridResultsRRF boosts chunks appearing in both dense and sparse rank
     { chunk_id: 'c2', article_id: 'a2', similarity: 0.88 },
     { chunk_id: 'c3', article_id: 'a3', similarity: 0.72 },
   ];
-  const fused = fuseHybridResultsRRF(dense, sparse, 60, 5);
+  const fused = fuseHybridResultsRRF(dense, sparse, 5, 60);
   assert.equal(fused[0].chunk_id, 'c2');
   assert.equal(fused.length, 3);
 });

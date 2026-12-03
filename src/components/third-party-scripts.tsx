@@ -2,24 +2,31 @@
 
 import { useEffect, useState } from 'react';
 import Script from 'next/script';
-import { CONSENT_EVENT, readConsentChoice } from './cookie-consent';
+import { CONSENT_EVENT, readConsentPreferences, type ConsentPreferences } from './cookie-consent';
 
 const INTERACTION_EVENTS = ['pointerdown', 'keydown', 'touchstart', 'scroll'] as const;
 
-export function useAnalyticsConsent(): boolean {
-  const [consented, setConsented] = useState(false);
+export function useConsentState(): ConsentPreferences {
+  const [prefs, setPrefs] = useState<ConsentPreferences>({ analytics: false, advertising: false });
 
   useEffect(() => {
-    setConsented(readConsentChoice() === 'accepted');
+    const initial = readConsentPreferences();
+    if (initial) setPrefs(initial);
     const handler = (ev: Event) => {
-      const detail = (ev as CustomEvent<string>).detail;
-      setConsented(detail === 'accepted');
+      const detail = (ev as CustomEvent<ConsentPreferences>).detail;
+      if (detail && typeof detail.analytics === 'boolean') {
+        setPrefs(detail);
+      }
     };
     window.addEventListener(CONSENT_EVENT, handler);
     return () => window.removeEventListener(CONSENT_EVENT, handler);
   }, []);
 
-  return consented;
+  return prefs;
+}
+
+export function useAnalyticsConsent(): boolean {
+  return useConsentState().analytics;
 }
 
 /**

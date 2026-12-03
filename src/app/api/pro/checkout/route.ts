@@ -31,7 +31,7 @@ export async function POST(request: NextRequest) {
 
     const hasActivePro =
       existingAccount?.subscriptionTier === 'pro' &&
-      existingAccount?.subscriptionStatus === 'active' &&
+      (existingAccount?.subscriptionStatus === 'active' || existingAccount?.subscriptionStatus === 'trialing') &&
       (!existingAccount.proExpiresAt || existingAccount.proExpiresAt.getTime() > Date.now());
 
     if (hasActivePro) {

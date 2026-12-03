@@ -6,10 +6,6 @@ import { mapCitation, mapArticle, searchKnowledgeBase } from '@/lib/services/sea
 import type { SearchArticleUsed } from '@/types';
 
 export async function POST(request: NextRequest) {
-  const keyResult = await authenticateAndMeterApiKey(request, 'ground:read');
-  if ('error' in keyResult) return keyResult.error;
-  const keyAuth = keyResult.auth;
-
   try {
     const parsed = await parseJsonObject(request);
     if ('error' in parsed) return parsed.error;
@@ -22,9 +18,13 @@ export async function POST(request: NextRequest) {
     if (query.length < 2 || query.length > 500) {
       return NextResponse.json(
         { error: 'query must be between 2 and 500 characters.' },
-        { status: 400, headers: keyAuth.headers }
+        { status: 400 }
       );
     }
+
+    const keyResult = await authenticateAndMeterApiKey(request, 'ground:read');
+    if ('error' in keyResult) return keyResult.error;
+    const keyAuth = keyResult.auth;
 
     const startMs = Date.now();
     const { vaultResults, vaultSource } = await searchKnowledgeBase(query, {

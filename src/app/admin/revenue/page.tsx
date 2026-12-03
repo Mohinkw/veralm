@@ -108,7 +108,11 @@ export default function AdminRevenuePage() {
 
   const handleExportCsv = () => {
     if (pendingPayouts.length === 0) return;
-    const esc = (v: string) => `"${v.replace(/"/g, '""')}"`;
+    const esc = (v: string) => {
+      const s = String(v ?? '');
+      const neutralized = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+      return `"${neutralized.replace(/"/g, '""')}"`;
+    };
     const header = ['Earning ID', 'Creator', 'Period', 'Rail', 'Reference', 'Amount USD', 'Currency'].join(',');
     const lines = pendingPayouts.map((p) =>
       [

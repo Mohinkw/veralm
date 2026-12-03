@@ -228,9 +228,14 @@ export default function VeraLMProPage() {
                   Sign In to Upgrade
                 </Link>
               ) : (
-                <Button onClick={handleUpgrade} disabled={loading} className="w-full">
-                  {loading ? 'Starting Checkout...' : `Upgrade to Pro (${price}${period})`}
-                </Button>
+                <div className="space-y-2">
+                  <Button onClick={handleUpgrade} disabled={loading} className="w-full">
+                    {loading ? 'Starting Checkout...' : `Upgrade to Pro (${price}${period})`}
+                  </Button>
+                  <p className="text-[11px] text-muted-foreground text-center leading-relaxed">
+                    Renews automatically until canceled in your billing portal. Applicable VAT/sales tax is calculated at checkout.
+                  </p>
+                </div>
               )}
 
               {message && <p className="text-xs text-emerald-600 font-medium">{message}</p>}

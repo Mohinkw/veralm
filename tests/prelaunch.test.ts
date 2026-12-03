@@ -97,3 +97,31 @@ test('filterAndRenumberCitedSources preserves general-knowledge fallback answers
   assert.equal(fallback.answer, 'The capital of Bangladesh is Dhaka.');
   assert.equal(fallback.rows.length, 0);
 });
+
+test('016_neon_audit_hardening.sql enforces RLS on new tables and adds integrity constraints', () => {
+  const migrationPath = path.resolve(__dirname, '../../supabase/migrations/016_neon_audit_hardening.sql');
+  const sqlText = fs.readFileSync(migrationPath, 'utf8');
+
+  assert.match(sqlText, /ALTER TABLE public\.payout_batches ENABLE ROW LEVEL SECURITY/i);
+  assert.match(sqlText, /ALTER TABLE public\.payout_items ENABLE ROW LEVEL SECURITY/i);
+  assert.match(sqlText, /ALTER TABLE public\.creator_applications ENABLE ROW LEVEL SECURITY/i);
+  assert.match(sqlText, /REVOKE ALL ON public\.payout_batches FROM PUBLIC, anon, authenticated/i);
+  assert.match(sqlText, /CHECK \(api_credit_balance_cents >= 0\)/i);
+});
+
+test('calculateRevenueDistribution micro-cent allocation sums strictly with zero drift', () => {
+  const result = calculateRevenueDistribution(
+    [
+      { articleId: 'a1', creatorId: 'c1', views: 0, grossAdRevenue: 0, queryContributions: 1, minimumPayout: 10 },
+      { articleId: 'a2', creatorId: 'c2', views: 0, grossAdRevenue: 0, queryContributions: 1, minimumPayout: 10 },
+      { articleId: 'a3', creatorId: 'c3', views: 0, grossAdRevenue: 0, queryContributions: 1, minimumPayout: 10 },
+    ],
+    0,
+    0.1,
+    { subscriptionRevenueUsd: 10, apiRevenueUsd: 0 }
+  );
+  // $10 * 0.90 = $9.0000 across 3 equal creators -> $3.0000 each, exact sum = $9.0000
+  const postSum = result.posts.reduce((s, p) => s + p.creatorNetEarnings, 0);
+  assert.equal(Math.round(postSum * 10000) / 10000, result.totalCreatorPool);
+  assert.equal(result.totalCreatorPool, 9);
+});

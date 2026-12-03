@@ -6,9 +6,11 @@ import {
   creatorEarnings,
   creatorPayoutMethods,
   creatorProfiles,
+  payoutBatches,
+  payoutItems,
   platformRevenue,
 } from '@/db/schema';
-import { requireAdmin, requireFinanceAdmin } from '@/lib/admin/auth';
+import { requireFinanceAdmin } from '@/lib/admin/auth';
 import { isValidUuid, parseJsonObject } from '@/lib/auth/request';
 import { executeCreatorPayouts } from '@/lib/revenue/payouts';
 
@@ -35,30 +37,47 @@ export async function GET(request: NextRequest) {
     }> = [];
 
     if (request.nextUrl.searchParams.get('pending_batch') === '1') {
-      pendingPayouts = await db
+      const queuedRows = await db
         .select({
           earningId: creatorEarnings.id,
           creatorId: creatorEarnings.creatorId,
           displayName: creatorProfiles.displayName,
           revenuePeriod: creatorEarnings.revenuePeriod,
           netEarnings: creatorEarnings.creatorNetEarnings,
-          methodType: creatorPayoutMethods.methodType,
-          accountReference: creatorPayoutMethods.accountIdentifier,
-          currency: creatorPayoutMethods.currency,
+          snapshot: creatorEarnings.payoutMethodSnapshot,
+          fallbackMethodType: creatorPayoutMethods.methodType,
+          fallbackAccount: creatorPayoutMethods.accountIdentifier,
+          fallbackCurrency: creatorPayoutMethods.currency,
         })
         .from(creatorEarnings)
         .innerJoin(creatorProfiles, eq(creatorEarnings.creatorId, creatorProfiles.id))
-        .innerJoin(
+        .leftJoin(
           creatorPayoutMethods,
           and(
             eq(creatorPayoutMethods.creatorId, creatorProfiles.id),
-            eq(creatorPayoutMethods.isDefault, true),
-            ne(creatorPayoutMethods.methodType, 'stripe_connect')
+            eq(creatorPayoutMethods.isDefault, true)
           )
         )
-        .where(eq(creatorEarnings.status, 'pending_payout'))
+        .where(and(eq(creatorEarnings.status, 'pending_payout'), eq(creatorProfiles.isActive, true)))
         .orderBy(desc(creatorEarnings.revenuePeriod))
         .limit(200);
+
+      pendingPayouts = queuedRows
+        .map((r) => {
+          const snap = (r.snapshot as { methodType?: string; accountIdentifier?: string; currency?: string } | null) ?? null;
+          const methodType = snap?.methodType || r.fallbackMethodType || 'none';
+          return {
+            earningId: r.earningId,
+            creatorId: r.creatorId,
+            displayName: r.displayName,
+            revenuePeriod: r.revenuePeriod,
+            netEarnings: r.netEarnings,
+            methodType,
+            accountReference: snap?.accountIdentifier || r.fallbackAccount || null,
+            currency: snap?.currency || r.fallbackCurrency || 'USD',
+          };
+        })
+        .filter((r) => r.methodType !== 'stripe_connect' && r.methodType !== 'none');
     }
 
     return NextResponse.json(
@@ -122,12 +141,50 @@ export async function POST(request: NextRequest) {
             settledBy: auth.account.id,
             updatedAt: now,
           })
-          .where(and(inArray(creatorEarnings.id, rawIds), eq(creatorEarnings.status, 'pending_payout')))
+          .where(
+            and(
+              inArray(creatorEarnings.id, rawIds),
+              eq(creatorEarnings.status, 'pending_payout'),
+              sql`COALESCE(${creatorEarnings.payoutMethodSnapshot}->>'methodType', '') <> 'stripe_connect'`
+            )
+          )
           .returning({
             id: creatorEarnings.id,
             creatorId: creatorEarnings.creatorId,
+            revenuePeriod: creatorEarnings.revenuePeriod,
             netEarnings: creatorEarnings.creatorNetEarnings,
+            snapshot: creatorEarnings.payoutMethodSnapshot,
           });
+
+        if (rows.length === 0) return rows;
+
+        const totalAmountUsd = rows.reduce((s, r) => s + Number(r.netEarnings || 0), 0);
+        const [batch] = await tx
+          .insert(payoutBatches)
+          .values({
+            revenuePeriod: rows[0].revenuePeriod,
+            payoutReference,
+            settledBy: auth.account.id,
+            totalAmountUsd: totalAmountUsd.toFixed(4),
+            itemCount: rows.length,
+          })
+          .returning({ id: payoutBatches.id });
+
+        if (batch) {
+          await tx.insert(payoutItems).values(
+            rows.map((r) => {
+              const snap = (r.snapshot as { methodType?: string } | null) ?? {};
+              return {
+                batchId: batch.id,
+                earningId: r.id,
+                creatorId: r.creatorId,
+                amountUsd: Number(r.netEarnings || 0).toFixed(4),
+                methodType: snap.methodType || 'manual',
+                destinationSnapshot: r.snapshot || { methodType: 'manual' },
+              };
+            })
+          );
+        }
 
         const byCreator = new Map<string, number>();
         for (const r of rows) {
@@ -145,20 +202,19 @@ export async function POST(request: NextRequest) {
             .where(eq(creatorProfiles.id, creatorId));
         }
 
-        if (rows.length > 0) {
-          await tx.insert(auditLog).values({
-            actorId: auth.account.id,
-            actorRole: auth.account.role,
-            action: 'admin.payout_batch_settled',
-            entityType: 'creator_earnings',
-            entityId: rows[0].id,
-            metadata: {
-              count: rows.length,
-              payoutReference,
-              earningIds: rows.map((s) => s.id),
-            },
-          });
-        }
+        await tx.insert(auditLog).values({
+          actorId: auth.account.id,
+          actorRole: auth.account.role,
+          action: 'admin.payout_batch_settled',
+          entityType: 'creator_earnings',
+          entityId: rows[0].id,
+          metadata: {
+            batchId: batch?.id,
+            count: rows.length,
+            payoutReference,
+            earningIds: rows.map((s) => s.id),
+          },
+        });
 
         return rows;
       });

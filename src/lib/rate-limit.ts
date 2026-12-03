@@ -12,7 +12,8 @@ const requestLog = new Map<string, number[]>();
 export function extractClientIp(request: NextRequest): string {
   const vercelIp = request.headers.get('x-vercel-forwarded-for')?.split(',').pop()?.trim();
   const realIp = request.headers.get('x-real-ip')?.trim();
-  const forwardedFor = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
+  // Use rightmost proxy hop from x-forwarded-for rather than client-spoofable leftmost value
+  const forwardedFor = request.headers.get('x-forwarded-for')?.split(',').pop()?.trim();
   return vercelIp || realIp || forwardedFor || 'unknown-ip';
 }
 

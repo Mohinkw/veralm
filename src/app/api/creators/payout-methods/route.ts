@@ -32,6 +32,17 @@ function sanitizeDetails(raw: unknown): Record<string, string> {
   return out;
 }
 
+function maskAccountIdentifier(id: string): string {
+  if (!id) return '***';
+  if (id.includes('@')) {
+    const [local, domain] = id.split('@');
+    if (local.length <= 2) return `${local[0] || '*'}***@${domain}`;
+    return `${local.slice(0, 2)}***${local.slice(-1)}@${domain}`;
+  }
+  if (id.length <= 4) return '****';
+  return `•••• ${id.slice(-4)}`;
+}
+
 export async function GET(request: NextRequest) {
   const auth = await requireCreator(request);
   if ('error' in auth) return auth.error;
@@ -47,17 +58,23 @@ export async function GET(request: NextRequest) {
       .where(eq(creatorProfiles.id, auth.creatorId))
       .limit(1);
 
-    const methods = await db
+    const rawMethods = await db
       .select()
       .from(creatorPayoutMethods)
       .where(eq(creatorPayoutMethods.creatorId, auth.creatorId))
       .orderBy(desc(creatorPayoutMethods.isDefault), desc(creatorPayoutMethods.createdAt));
 
+    const methods = rawMethods.map((m) => ({
+      ...m,
+      accountIdentifier: maskAccountIdentifier(m.accountIdentifier),
+      detailsJson: {},
+    }));
+
     return NextResponse.json(
       {
         methods,
         minimumPayout: Number(profile?.minimumPayout || '50'),
-        paymentEmail: profile?.paymentEmail || auth.user.email || null,
+        paymentEmail: profile?.paymentEmail ? maskAccountIdentifier(profile.paymentEmail) : null,
       },
       { headers: { 'Cache-Control': 'private, no-store' } }
     );
@@ -144,7 +161,16 @@ export async function POST(request: NextRequest) {
       return inserted;
     });
 
-    return NextResponse.json({ method: created }, { status: 201 });
+    return NextResponse.json(
+      {
+        method: {
+          ...created,
+          accountIdentifier: maskAccountIdentifier(created.accountIdentifier),
+          detailsJson: {},
+        },
+      },
+      { status: 201 }
+    );
   } catch (err) {
     console.error('[PayoutMethods POST] Error:', err);
     return NextResponse.json({ error: 'Could not save payout method.' }, { status: 500 });

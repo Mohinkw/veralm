@@ -4,6 +4,7 @@ export interface PostRevenueInput {
   views: number;
   grossAdRevenue: number;
   queryContributions?: number;
+  contributionWeightSum?: number;
   minimumPayout?: number;
 }
 
@@ -23,6 +24,7 @@ export interface CreatorRevenueSummary {
   articleCount: number;
   totalViews: number;
   totalQueryContributions: number;
+  totalContributionWeight: number;
   grossEarnings: number;
   allocatedServerCost: number;
   platformFee: number;
@@ -48,16 +50,48 @@ export interface RevenueDistributionOptions {
 }
 
 export const DEFAULT_PLATFORM_FEE_RATE = 0.1; // 10% platform fee -> 90% creator pool
+const MICRO_SCALE = 10000; // $0.0001 precision (matches decimal(12, 4))
 
-function round4(n: number): number {
-  return Math.round(n * 10000) / 10000;
+function toMicro(usd: number): number {
+  return Math.max(0, Math.round(usd * MICRO_SCALE));
+}
+
+function fromMicro(micro: number): number {
+  return micro / MICRO_SCALE;
 }
 
 /**
- * Distributes period revenue strictly from the net distributable pool:
+ * Largest-remainder integer allocation so distributed micro-cent parts always sum
+ * strictly to `totalMicro` with zero floating-point drift.
+ */
+function allocateMicroByWeights(totalMicro: number, weights: number[]): number[] {
+  const n = weights.length;
+  if (n === 0 || totalMicro <= 0) return new Array(n).fill(0);
+  const totalWeight = weights.reduce((s, w) => s + Math.max(0, w), 0);
+  const safeWeights = totalWeight > 0 ? weights.map((w) => Math.max(0, w)) : new Array(n).fill(1);
+  const denom = totalWeight > 0 ? totalWeight : n;
+
+  const exact = safeWeights.map((w) => (totalMicro * w) / denom);
+  const floors = exact.map((e) => Math.floor(e));
+  let remainder = totalMicro - floors.reduce((s, f) => s + f, 0);
+
+  const ranked = exact
+    .map((e, idx) => ({ idx, frac: e - floors[idx] }))
+    .sort((a, b) => b.frac - a.frac);
+
+  for (let i = 0; i < ranked.length && remainder > 0; i++) {
+    floors[ranked[i].idx] += 1;
+    remainder -= 1;
+  }
+
+  return floors;
+}
+
+/**
+ * Distributes period revenue strictly from the net distributable pool using exact
+ * micro-cent ($0.0001) largest-remainder accounting:
  *   NetDistributablePool = MAX(0, GrossAd + Subscription + API - InfrastructureCosts)
  *   CreatorPool = (1 - platformFeeRate) * NetDistributablePool
- * Total creator payouts and platform fees never exceed NetDistributablePool.
  */
 export function calculateRevenueDistribution(
   posts: PostRevenueInput[],
@@ -65,72 +99,57 @@ export function calculateRevenueDistribution(
   platformFeeRate = DEFAULT_PLATFORM_FEE_RATE,
   options?: RevenueDistributionOptions
 ): PeriodRevenueDistribution {
-  const safeServerCost = Math.max(0, totalServerCost);
+  const serverCostMicro = toMicro(Math.max(0, totalServerCost));
   const clampedFeeRate = Math.min(1, Math.max(0, platformFeeRate));
   const creatorRate = 1 - clampedFeeRate;
 
-  const totalViews = posts.reduce((sum, p) => sum + Math.max(0, p.views), 0);
-  const totalCitations = posts.reduce((sum, p) => sum + Math.max(0, p.queryContributions ?? 0), 0);
-  const totalGrossAdRevenue = round4(
-    posts.reduce((sum, p) => sum + Math.max(0, p.grossAdRevenue), 0)
+  const totalCitationWeight = posts.reduce(
+    (sum, p) => sum + Math.max(0, p.contributionWeightSum ?? p.queryContributions ?? 0),
+    0
   );
-  const totalSubscriptionApiRevenue = round4(
+  const grossAdMicro = posts.reduce((sum, p) => sum + toMicro(Math.max(0, p.grossAdRevenue)), 0);
+  const subApiMicro = toMicro(
     Math.max(0, (options?.subscriptionRevenueUsd ?? 0) + (options?.apiRevenueUsd ?? 0))
   );
 
-  const combinedGross = totalGrossAdRevenue + totalSubscriptionApiRevenue;
-  const netDistributablePool = Math.max(0, combinedGross - safeServerCost);
-  const targetCreatorPool = netDistributablePool * creatorRate;
-  const targetPlatformFee = netDistributablePool * clampedFeeRate;
+  const combinedGrossMicro = grossAdMicro + subApiMicro;
+  const netDistributableMicro = Math.max(0, combinedGrossMicro - serverCostMicro);
+  const targetCreatorPoolMicro = Math.round(netDistributableMicro * creatorRate);
+  const targetPlatformFeeMicro = netDistributableMicro - targetCreatorPoolMicro;
 
-  // Compute each post's gross contribution weight (ad + citation share)
-  const postGrossEntries = posts.map((post) => {
-    const views = Math.max(0, post.views);
-    const grossAd = Math.max(0, post.grossAdRevenue);
-    const citations = Math.max(0, post.queryContributions ?? 0);
+  const postWeights = posts.map((post) => {
+    const grossAd = toMicro(Math.max(0, post.grossAdRevenue));
+    const citWeight = Math.max(0, post.contributionWeightSum ?? post.queryContributions ?? 0);
     const citationShare =
-      totalCitations > 0
-        ? citations / totalCitations
-        : totalSubscriptionApiRevenue > 0 && posts.length > 0
+      totalCitationWeight > 0
+        ? citWeight / totalCitationWeight
+        : subApiMicro > 0 && posts.length > 0
           ? 1 / posts.length
           : 0;
-    const grossCitationRevenue = totalSubscriptionApiRevenue * citationShare;
-    const postGross = grossAd + grossCitationRevenue;
-    return { post, views, grossAd, citations, grossCitationRevenue, postGross };
-  });
-
-  const sumPostGross = postGrossEntries.reduce((s, e) => s + e.postGross, 0);
-
-  const postAllocations: PostRevenueAllocation[] = postGrossEntries.map((entry) => {
-    const share =
-      sumPostGross > 0
-        ? entry.postGross / sumPostGross
-        : posts.length > 0
-          ? 1 / posts.length
-          : 0;
-
-    const allocatedServerCost = safeServerCost * share;
-    const platformFee = targetPlatformFee * share;
-    const creatorNetEarnings = targetCreatorPool * share;
-
+    const grossCitationMicro = subApiMicro * citationShare;
     return {
-      articleId: entry.post.articleId,
-      creatorId: entry.post.creatorId,
-      views: entry.views,
-      grossAdRevenue: round4(entry.grossAd),
-      grossCitationRevenue: round4(entry.grossCitationRevenue),
-      allocatedServerCost: round4(allocatedServerCost),
-      platformFee: round4(platformFee),
-      creatorNetEarnings: round4(creatorNetEarnings),
+      post,
+      grossAdMicro: grossAd,
+      grossCitationMicro,
+      totalGrossWeight: grossAd + grossCitationMicro,
     };
   });
 
-  const totalCreatorPool = round4(
-    postAllocations.reduce((sum, p) => sum + p.creatorNetEarnings, 0)
-  );
-  const totalPlatformFee = round4(
-    postAllocations.reduce((sum, p) => sum + p.platformFee, 0)
-  );
+  const weightVector = postWeights.map((p) => p.totalGrossWeight);
+  const costAllocMicros = allocateMicroByWeights(serverCostMicro, weightVector);
+  const feeAllocMicros = allocateMicroByWeights(targetPlatformFeeMicro, weightVector);
+  const netAllocMicros = allocateMicroByWeights(targetCreatorPoolMicro, weightVector);
+
+  const postAllocations: PostRevenueAllocation[] = postWeights.map((entry, idx) => ({
+    articleId: entry.post.articleId,
+    creatorId: entry.post.creatorId,
+    views: Math.max(0, entry.post.views),
+    grossAdRevenue: fromMicro(entry.grossAdMicro),
+    grossCitationRevenue: fromMicro(Math.round(entry.grossCitationMicro)),
+    allocatedServerCost: fromMicro(costAllocMicros[idx]),
+    platformFee: fromMicro(feeAllocMicros[idx]),
+    creatorNetEarnings: fromMicro(netAllocMicros[idx]),
+  }));
 
   const creatorMap = new Map<
     string,
@@ -138,51 +157,60 @@ export function calculateRevenueDistribution(
       articleCount: number;
       totalViews: number;
       totalQueryContributions: number;
-      grossEarnings: number;
-      allocatedServerCost: number;
-      platformFee: number;
-      netEarnings: number;
+      totalContributionWeight: number;
+      grossMicro: number;
+      costMicro: number;
+      feeMicro: number;
+      netMicro: number;
       minimumPayout: number;
     }
   >();
 
   posts.forEach((post, idx) => {
-    const alloc = postAllocations[idx];
     const current = creatorMap.get(post.creatorId) || {
       articleCount: 0,
       totalViews: 0,
       totalQueryContributions: 0,
-      grossEarnings: 0,
-      allocatedServerCost: 0,
-      platformFee: 0,
-      netEarnings: 0,
+      totalContributionWeight: 0,
+      grossMicro: 0,
+      costMicro: 0,
+      feeMicro: 0,
+      netMicro: 0,
       minimumPayout: post.minimumPayout ?? 50,
     };
 
     current.articleCount += 1;
-    current.totalViews += alloc.views;
+    current.totalViews += Math.max(0, post.views);
     current.totalQueryContributions += Math.max(0, post.queryContributions ?? 0);
-    current.grossEarnings += alloc.grossAdRevenue + (alloc.grossCitationRevenue ?? 0);
-    current.allocatedServerCost += alloc.allocatedServerCost;
-    current.platformFee += alloc.platformFee;
-    current.netEarnings += alloc.creatorNetEarnings;
+    current.totalContributionWeight += Math.max(
+      0,
+      post.contributionWeightSum ?? post.queryContributions ?? 0
+    );
+    current.grossMicro +=
+      postWeights[idx].grossAdMicro + Math.round(postWeights[idx].grossCitationMicro);
+    current.costMicro += costAllocMicros[idx];
+    current.feeMicro += feeAllocMicros[idx];
+    current.netMicro += netAllocMicros[idx];
     creatorMap.set(post.creatorId, current);
   });
 
   const creators: CreatorRevenueSummary[] = Array.from(creatorMap.entries()).map(
     ([creatorId, c]) => {
-      const netEarnings = round4(c.netEarnings);
+      const netEarnings = fromMicro(c.netMicro);
       const sharePct =
-        totalCreatorPool > 0 ? round4((netEarnings / totalCreatorPool) * 100) : 0;
+        targetCreatorPoolMicro > 0
+          ? Math.round((c.netMicro / targetCreatorPoolMicro) * 1000000) / 10000
+          : 0;
 
       return {
         creatorId,
         articleCount: c.articleCount,
         totalViews: c.totalViews,
         totalQueryContributions: c.totalQueryContributions,
-        grossEarnings: round4(c.grossEarnings),
-        allocatedServerCost: round4(c.allocatedServerCost),
-        platformFee: round4(c.platformFee),
+        totalContributionWeight: Math.round(c.totalContributionWeight * 1000000) / 1000000,
+        grossEarnings: fromMicro(c.grossMicro),
+        allocatedServerCost: fromMicro(c.costMicro),
+        platformFee: fromMicro(c.feeMicro),
         netEarnings,
         sharePct,
         status: netEarnings >= c.minimumPayout ? 'confirmed' : 'below_threshold',
@@ -191,12 +219,12 @@ export function calculateRevenueDistribution(
   );
 
   return {
-    totalGrossAdRevenue,
-    totalSubscriptionApiRevenue,
-    totalServerCost: round4(safeServerCost),
-    totalPlatformFee,
-    totalCreatorPool,
-    creatorPoolPct: round4(creatorRate * 100),
+    totalGrossAdRevenue: fromMicro(grossAdMicro),
+    totalSubscriptionApiRevenue: fromMicro(subApiMicro),
+    totalServerCost: fromMicro(serverCostMicro),
+    totalPlatformFee: fromMicro(targetPlatformFeeMicro),
+    totalCreatorPool: fromMicro(targetCreatorPoolMicro),
+    creatorPoolPct: Math.round(creatorRate * 10000) / 100,
     posts: postAllocations,
     creators,
   };

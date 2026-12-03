@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { and, avg, count, eq } from 'drizzle-orm';
+import { and, avg, count, eq, gt, isNull, or } from 'drizzle-orm';
 import { db } from '@/db/client';
 import { articleRatings, articles, users } from '@/db/schema';
 import { createServerClient } from '@/lib/supabase';
@@ -75,7 +75,15 @@ export async function GET(
     const [art] = await db
       .select({ id: articles.id })
       .from(articles)
-      .where(and(eq(articles.id, id), eq(articles.status, 'approved')))
+      .where(
+        and(
+          eq(articles.id, id),
+          eq(articles.status, 'approved'),
+          eq(articles.licensingStatus, 'active'),
+          or(isNull(articles.withdrawalEffectiveAt), gt(articles.withdrawalEffectiveAt, new Date())),
+          or(isNull(articles.expiresAt), gt(articles.expiresAt, new Date()))
+        )
+      )
       .limit(1);
 
     if (!art) {

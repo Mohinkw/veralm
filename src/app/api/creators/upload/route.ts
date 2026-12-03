@@ -11,6 +11,42 @@ const ALLOWED_MIME_EXT: Record<string, string> = {
 
 const MAX_BYTES = 5 * 1024 * 1024;
 const BUCKET = 'article-media';
+let bucketEnsured = false;
+
+/**
+ * Strips JPEG APP1-APP15 segments (EXIF / GPS / XMP) while preserving JFIF (APP0) and image scan data.
+ */
+function stripJpegExifMetadata(buf: Buffer): Buffer {
+  if (buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) return buf;
+  const out: Buffer[] = [buf.subarray(0, 2)];
+  let pos = 2;
+  while (pos + 3 < buf.length && buf[pos] === 0xff) {
+    const marker = buf[pos + 1];
+    if (marker === 0xda || marker === 0xd9) {
+      out.push(buf.subarray(pos));
+      return Buffer.concat(out);
+    }
+    if (marker === 0x00 || marker === 0xff || (marker >= 0xd0 && marker <= 0xd7)) {
+      out.push(buf.subarray(pos, pos + 2));
+      pos += 2;
+      continue;
+    }
+    const segLen = buf.readUInt16BE(pos + 2);
+    if (segLen < 2 || pos + 2 + segLen > buf.length) {
+      out.push(buf.subarray(pos));
+      return Buffer.concat(out);
+    }
+    // Drop APP1..APP15 (0xE1..0xEF) and COM (0xFE) metadata blocks
+    if ((marker >= 0xe1 && marker <= 0xef) || marker === 0xfe) {
+      pos += 2 + segLen;
+      continue;
+    }
+    out.push(buf.subarray(pos, pos + 2 + segLen));
+    pos += 2 + segLen;
+  }
+  if (pos < buf.length) out.push(buf.subarray(pos));
+  return Buffer.concat(out);
+}
 
 function hasValidImageMagic(buf: Buffer, mime: string): boolean {
   if (buf.length < 12) return false;
@@ -62,21 +98,26 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const buffer = Buffer.from(await file.arrayBuffer());
-    if (!hasValidImageMagic(buffer, file.type)) {
+    const rawBuffer = Buffer.from(await file.arrayBuffer());
+    if (!hasValidImageMagic(rawBuffer, file.type)) {
       return NextResponse.json(
         { error: 'File contents do not match declared image type.' },
         { status: 400 }
       );
     }
 
-    const { data: buckets } = await auth.db.storage.listBuckets();
-    if (!buckets?.some((b) => b.name === BUCKET)) {
-      await auth.db.storage.createBucket(BUCKET, {
-        public: true,
-        fileSizeLimit: MAX_BYTES,
-        allowedMimeTypes: Object.keys(ALLOWED_MIME_EXT),
-      });
+    const buffer = file.type === 'image/jpeg' ? stripJpegExifMetadata(rawBuffer) : rawBuffer;
+
+    if (!bucketEnsured) {
+      const { data: buckets } = await auth.db.storage.listBuckets();
+      if (!buckets?.some((b) => b.name === BUCKET)) {
+        await auth.db.storage.createBucket(BUCKET, {
+          public: true,
+          fileSizeLimit: MAX_BYTES,
+          allowedMimeTypes: Object.keys(ALLOWED_MIME_EXT),
+        });
+      }
+      bucketEnsured = true;
     }
 
     const objectPath = `${auth.creatorId}/${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${ext}`;

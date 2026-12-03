@@ -100,7 +100,7 @@ async function handle(request: NextRequest, { params }: Context) {
             ? 'requires_revision'
             : 'pending_review';
 
-      const { error: pubErr } = await db
+      const { data: pubUpdated, error: pubErr } = await db
         .from('articles')
         .update({
           title: nextTitle,
@@ -119,16 +119,24 @@ async function handle(request: NextRequest, { params }: Context) {
         })
         .eq('id', id)
         .eq('creator_id', creatorId)
-        .eq('status', 'draft');
+        .eq('status', 'draft')
+        .select('id')
+        .maybeSingle();
 
       if (pubErr) return failure();
+      if (!pubUpdated) {
+        return NextResponse.json({ error: 'Draft is no longer in draft state.' }, { status: 409 });
+      }
 
       if (nextStatus === 'approved') {
         await executeRawSQL(
           `UPDATE creator_profiles SET total_articles_approved = total_articles_approved + 1 WHERE id = $1`,
           [creatorId]
         ).catch(() => null);
-        await processArticleEmbeddings(id, nextContent).catch(() => null);
+        await processArticleEmbeddings(id, nextContent, {
+          title: nextTitle,
+          articleVersion: Number(article.version_number || 1),
+        }).catch(() => null);
       }
       return NextResponse.json({ ok: true, status: nextStatus, audit });
     }
@@ -178,14 +186,15 @@ async function handle(request: NextRequest, { params }: Context) {
       const wordCount = nextContent.split(/\s+/).filter(Boolean).length;
       const excerpt = nextContent.replace(/[#*`>\[\]]+/g, '').replace(/\s+/g, ' ').slice(0, 180).trim();
 
-      await executeRawSQL(
+      const updRes = await executeRawSQL(
         `UPDATE articles
          SET title = $1, content = $2, excerpt = $3, word_count = $4,
              version_number = $5, status = $6,
              licensing_status = $7,
              composite_quality_score = $8, originality_score = $9, ai_probability_score = $10,
              freshness_status = 'current', freshness_checked_at = NOW(), updated_at = NOW()
-         WHERE id = $11 AND creator_id = $12`,
+         WHERE id = $11 AND creator_id = $12 AND status = 'approved' AND version_number = $13
+         RETURNING id`,
         [
           nextTitle,
           nextContent,
@@ -199,8 +208,15 @@ async function handle(request: NextRequest, { params }: Context) {
           audit.aiProbabilityScore.toFixed(2),
           id,
           creatorId,
+          prevVersion,
         ]
       );
+      if (!updRes?.rows?.length) {
+        return NextResponse.json(
+          { error: 'Article was updated concurrently. Refresh and try again.' },
+          { status: 409 }
+        );
+      }
 
       if (nextStatus === 'approved') {
         await processArticleEmbeddings(id, nextContent, {
@@ -208,6 +224,10 @@ async function handle(request: NextRequest, { params }: Context) {
           articleVersion: prevVersion + 1,
         }).catch(() => null);
       } else {
+        await executeRawSQL(
+          `UPDATE creator_profiles SET total_articles_approved = GREATEST(0, total_articles_approved - 1) WHERE id = $1`,
+          [creatorId]
+        ).catch(() => null);
         await deleteArticleEmbeddings(id).catch(() => null);
       }
 
@@ -242,6 +262,10 @@ async function handle(request: NextRequest, { params }: Context) {
         { status: 409 }
       );
     }
+    await executeRawSQL(
+      `UPDATE creator_profiles SET total_articles_approved = GREATEST(0, total_articles_approved - 1) WHERE id = $1`,
+      [creatorId]
+    ).catch(() => null);
     await deleteArticleEmbeddings(id).catch(() => null);
     await invalidateQueryCacheForArticle(id).catch(() => null);
     return NextResponse.json({ effectiveAt: data.withdrawal_effective_at });

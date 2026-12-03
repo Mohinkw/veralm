@@ -1,25 +1,27 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
+import { and, eq, gt } from 'drizzle-orm';
+import { db } from '@/db/client';
+import { creatorApplications } from '@/db/schema';
 import { createServerClient } from '@/lib/supabase';
 import { parseJsonObject } from '@/lib/auth/request';
 import { extractClientIp, isRateLimited } from '@/lib/rate-limit';
-import { generateSlug, sanitizeHttpUrl } from '@/lib/utils';
+import { generateSlug, getSiteUrl, sanitizeHttpUrl } from '@/lib/utils';
+import {
+  CREATOR_LICENSING_AGREEMENT_VERSION,
+  getCanonicalAgreementSha256,
+} from '@/lib/legal/agreement';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const CANONICAL_LICENSING_AGREEMENT_V1_1 = [
-  'VeraLM Creator Licensing Agreement v1.1',
-  'Grant: Non-exclusive, revocable right for VeraLM to index, retrieve, and cite Creator submissions in grounded AI answers and API/MCP responses.',
-  'Royalty Share: 90% of Net Distributable Revenue distributed proportionally by verified query contribution weights.',
-  'Withdrawal: Creators may withdraw articles from future search & licensing with immediate search removal and 48-hour cache/archive completion.',
-].join('\n');
-const AGREEMENT_SHA256_V1_1 = crypto
-  .createHash('sha256')
-  .update(CANONICAL_LICENSING_AGREEMENT_V1_1)
-  .digest('hex');
 
+/**
+ * POST /api/creators/apply
+ * Stores pre-verification creator application in creator_applications and sends an
+ * email verification link (avoiding unauthenticated auth.users squatting and email enumeration).
+ */
 export async function POST(request: NextRequest) {
   const ip = extractClientIp(request);
-  if (await isRateLimited(`apply:ip:${ip}`, 5)) {
+  if (await isRateLimited(`apply:ip:${ip}`, 5, { failClosedOnRedisError: true })) {
     return NextResponse.json(
       { error: 'Too many applications from this IP. Please try again later.' },
       { status: 429 }
@@ -28,8 +30,6 @@ export async function POST(request: NextRequest) {
 
   const parsed = await parseJsonObject(request);
   if ('error' in parsed) return parsed.error;
-
-  const db = createServerClient();
 
   try {
     const body = parsed.data;
@@ -62,118 +62,174 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const { data: existingUser } = await db
-      .from('users')
-      .select('id')
-      .eq('email', email)
-      .maybeSingle();
-
-    if (existingUser) {
-      return NextResponse.json({ error: 'An account with this email already exists.' }, { status: 409 });
-    }
-
-    // Create auth user requiring email verification / password recovery before sign-in
-    const { data: authData, error: authError } = await db.auth.admin.createUser({
-      email,
-      email_confirm: false,
-      user_metadata: {
-        full_name: fullName,
-        role: 'creator',
-      },
-    });
-
-    if (authError || !authData.user) {
-      console.error('[Creator Apply] Auth creation error:', authError);
-      return NextResponse.json({ error: 'Failed to submit application.' }, { status: 400 });
-    }
-
-    const userId = authData.user.id;
-
-    // Ensure public.users row exists (handle_new_user trigger may have already inserted it)
-    const { error: userRowError } = await db.from('users').upsert(
-      {
-        id: userId,
-        email,
-        role: 'creator',
-        is_active: true,
-      },
-      { onConflict: 'id', ignoreDuplicates: true }
-    );
-    if (userRowError) {
-      await db.auth.admin.deleteUser(userId).catch(() => null);
-      return NextResponse.json({ error: 'Failed to provision user record.' }, { status: 500 });
-    }
-
-    const slugBase = generateSlug(fullName) || 'creator';
-    const slug = `${slugBase}-${userId.slice(0, 8)}`;
-
     const parsedYears =
       yearsExperience !== undefined && yearsExperience !== null && String(yearsExperience).trim() !== ''
         ? Number.parseInt(String(yearsExperience), 10)
         : null;
-
-    // Upsert creator_profiles so trigger-created pending rows are updated idempotently
-    // and identity_verified stays strictly false until manual/KYC verification.
-    const { data: createdProfile, error: profileError } = await db
-      .from('creator_profiles')
-      .upsert(
-        {
-          user_id: userId,
-          display_name: fullName.slice(0, 100),
-          slug,
-          bio: bio.slice(0, 2000),
-          country: country.slice(0, 80),
-          website_url: safeWebsite,
-          primary_categories: Array.from(new Set([primaryCategory, ...secondaryCategories])).slice(0, 8),
-          qualifications: qualifications.slice(0, 500),
-          years_of_experience: parsedYears !== null && Number.isFinite(parsedYears) ? parsedYears : null,
-          identity_verified: false,
-          onboarding_completed: true,
-          agreed_to_terms_at: new Date().toISOString(),
-        },
-        { onConflict: 'user_id' }
-      )
-      .select('id')
-      .single();
-
-    if (profileError || !createdProfile) {
-      console.error('[Creator Apply] Profile error:', profileError);
-      await Promise.allSettled([
-        db.from('users').delete().eq('id', userId),
-        db.auth.admin.deleteUser(userId),
-      ]);
-      return NextResponse.json({ error: 'Failed to create creator profile.' }, { status: 500 });
-    }
-
+    const categories = Array.from(new Set([primaryCategory, ...secondaryCategories])).slice(0, 8);
     const cleanIp = ip === 'unknown-ip' ? null : ip;
+    const userAgent = (request.headers.get('user-agent') || 'unknown').slice(0, 500);
 
-    const { error: agreementError } = await db.from('licensing_agreements').insert({
-      creator_id: createdProfile.id,
-      agreement_version: 'v1.1',
-      agreement_text_hash: AGREEMENT_SHA256_V1_1,
-      ip_address: cleanIp,
-      user_agent: (request.headers.get('user-agent') || 'unknown').slice(0, 500),
-      is_current: true,
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+
+    await db.insert(creatorApplications).values({
+      email,
+      fullName: fullName.slice(0, 100),
+      country: country.slice(0, 80),
+      websiteUrl: safeWebsite,
+      bio: bio.slice(0, 2000),
+      primaryCategories: categories,
+      qualifications: qualifications.slice(0, 500),
+      yearsOfExperience: parsedYears !== null && Number.isFinite(parsedYears) ? parsedYears : null,
+      agreementVersion: CREATOR_LICENSING_AGREEMENT_VERSION,
+      agreementTextHash: getCanonicalAgreementSha256(),
+      tokenHash,
+      ipAddress: cleanIp,
+      userAgent,
+      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
     });
 
-    if (agreementError) {
-      console.error('[Creator Apply] Agreement error:', agreementError);
-      return NextResponse.json(
-        { error: 'Failed to record licensing agreement acceptance.' },
-        { status: 500 }
-      );
+    const siteUrl = getSiteUrl();
+    const verifyUrl = `${siteUrl}/api/creators/apply?token=${rawToken}`;
+    const resendKey = process.env.RESEND_API_KEY?.trim();
+
+    if (resendKey && !resendKey.includes('placeholder')) {
+      await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: process.env.EMAIL_FROM || 'support@veralm.com',
+          to: email,
+          subject: 'Verify your VeraLM Creator Application',
+          text: `Hi ${fullName},\n\nClick the link below within 24 hours to verify your email and complete your VeraLM creator onboarding:\n\n${verifyUrl}\n`,
+        }),
+      }).catch((err) => console.warn('[Creator Apply] Email send warning:', err));
     }
 
+    // Uniform response prevents email enumeration
     return NextResponse.json(
       {
         success: true,
-        message: 'Application submitted successfully',
-        creator_slug: slug,
+        message: 'Application received. Check your email to verify your address and complete onboarding.',
       },
       { status: 201 }
     );
   } catch (error) {
     console.error('[Creator Apply] Error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+  }
+}
+
+/**
+ * GET /api/creators/apply?token=...
+ * Verifies email ownership, invites the creator via Supabase inviteUserByEmail, and provisions profile.
+ */
+export async function GET(request: NextRequest) {
+  const token = request.nextUrl.searchParams.get('token')?.trim() || '';
+  if (!/^[0-9a-f]{64}$/i.test(token)) {
+    return NextResponse.json({ error: 'Invalid or expired verification token.' }, { status: 400 });
+  }
+
+  const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+  const now = new Date();
+  const siteUrl = getSiteUrl();
+
+  try {
+    const [app] = await db
+      .select()
+      .from(creatorApplications)
+      .where(
+        and(
+          eq(creatorApplications.tokenHash, tokenHash),
+          eq(creatorApplications.status, 'pending_verification'),
+          gt(creatorApplications.expiresAt, now)
+        )
+      )
+      .limit(1);
+
+    if (!app) {
+      return NextResponse.json({ error: 'Verification link is invalid or has expired.' }, { status: 404 });
+    }
+
+    const supabase = createServerClient();
+    const { data: existingUser } = await supabase
+      .from('users')
+      .select('id')
+      .eq('email', app.email)
+      .maybeSingle();
+
+    if (existingUser) {
+      await db
+        .update(creatorApplications)
+        .set({ status: 'completed', verifiedAt: now })
+        .where(eq(creatorApplications.id, app.id));
+      return NextResponse.redirect(`${siteUrl}/login?verified=1`);
+    }
+
+    const { data: invited, error: inviteErr } = await supabase.auth.admin.inviteUserByEmail(app.email, {
+      redirectTo: `${siteUrl}/auth/callback?next=/creators/dashboard`,
+      data: { full_name: app.fullName, role: 'creator' },
+    });
+
+    if (inviteErr || !invited.user) {
+      console.error('[Creator Apply Verify] Invite error:', inviteErr);
+      return NextResponse.json({ error: 'Unable to complete creator invitation.' }, { status: 500 });
+    }
+
+    const userId = invited.user.id;
+    const slugBase = generateSlug(app.fullName) || 'creator';
+    const slug = `${slugBase}-${userId.slice(0, 8)}`;
+
+    await supabase.from('users').upsert(
+      { id: userId, email: app.email, role: 'creator', is_active: true },
+      { onConflict: 'id', ignoreDuplicates: true }
+    );
+
+    const { data: profile } = await supabase
+      .from('creator_profiles')
+      .upsert(
+        {
+          user_id: userId,
+          display_name: app.fullName,
+          slug,
+          bio: app.bio,
+          country: app.country,
+          website_url: app.websiteUrl,
+          primary_categories: app.primaryCategories,
+          qualifications: app.qualifications,
+          years_of_experience: app.yearsOfExperience,
+          identity_verified: false,
+          onboarding_completed: true,
+          agreed_to_terms_at: now.toISOString(),
+        },
+        { onConflict: 'user_id' }
+      )
+      .select('id')
+      .single();
+
+    if (profile) {
+      await supabase.from('licensing_agreements').insert({
+        creator_id: profile.id,
+        agreement_version: app.agreementVersion,
+        agreement_text_hash: app.agreementTextHash,
+        ip_address: app.ipAddress,
+        user_agent: app.userAgent,
+        is_current: true,
+      });
+    }
+
+    await db
+      .update(creatorApplications)
+      .set({ status: 'completed', verifiedAt: now })
+      .where(eq(creatorApplications.id, app.id));
+
+    return NextResponse.redirect(`${siteUrl}/login?invited=1`);
+  } catch (err) {
+    console.error('[Creator Apply GET] Error:', err);
+    return NextResponse.json({ error: 'Verification failed.' }, { status: 500 });
   }
 }

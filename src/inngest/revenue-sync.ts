@@ -7,7 +7,7 @@ import {
   creatorProfiles,
   platformRevenue,
 } from '@/db/schema';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 import {
   calculateRevenueDistribution,
   type PostRevenueInput,
@@ -16,11 +16,17 @@ import { fetchGa4ArticleRevenue } from '@/lib/revenue/ga4';
 
 /**
  * Monthly revenue distribution cron (1st of each month at 05:00 UTC).
- * Uses period-scoped article_usage_events and optional GA4 ad metrics,
- * and refuses to overwrite already closed/audited periods.
+ * - Includes ALL articles that accrued eligible citations in revenuePeriod (even if later withdrawn)
+ * - Uses summed contribution_weight from article_usage_events
+ * - Locks platform_revenue atomically inside a transaction so closed/audited/paid rows are immutable
  */
 export const syncMonthlyCreatorRevenue = inngest.createFunction(
-  { id: 'sync-monthly-creator-revenue', triggers: [{ cron: '0 5 1 * *' }] },
+  {
+    id: 'sync-monthly-creator-revenue',
+    concurrency: { limit: 1 },
+    retries: 2,
+    triggers: [{ cron: '0 5 1 * *' }],
+  },
   async ({ step }) => {
     const now = new Date();
     const prevMonthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
@@ -63,58 +69,89 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
     const monthlyServerCost = Number(process.env.MONTHLY_SERVER_COST_USD || '45');
 
     const distribution = await step.run('compute-and-persist-revenue', async () => {
-      const dbArticles = await db
-        .select({
-          id: articles.id,
-          slug: articles.slug,
-          creatorId: articles.creatorId,
-          minimumPayout: creatorProfiles.minimumPayout,
-        })
-        .from(articles)
-        .innerJoin(creatorProfiles, eq(articles.creatorId, creatorProfiles.id))
-        .where(eq(articles.status, 'approved'));
+      return await db.transaction(async (tx) => {
+        // Re-verify period status atomically inside the transaction
+        const [lockedPeriod] = await tx
+          .select({ id: platformRevenue.id, status: platformRevenue.status })
+          .from(platformRevenue)
+          .where(eq(platformRevenue.revenuePeriod, revenuePeriod))
+          .limit(1);
 
-      // Query period-scoped citations instead of lifetime cumulative counters
-      const periodCounts = await db
-        .select({
-          articleId: articleUsageEvents.articleId,
-          citedCount: sql<number>`count(*)::int`,
-        })
-        .from(articleUsageEvents)
-        .where(
-          and(
-            eq(articleUsageEvents.revenuePeriod, revenuePeriod),
-            eq(articleUsageEvents.wasCited, true)
+        if (lockedPeriod && (lockedPeriod.status === 'closed' || lockedPeriod.status === 'audited')) {
+          return { skipped: true as const, revenuePeriod };
+        }
+
+        // Sum period-scoped citations & contribution weights across ALL articles cited in the period
+        // (including articles later withdrawn so earned royalties remain payable).
+        const periodCounts = await tx
+          .select({
+            articleId: articleUsageEvents.articleId,
+            citedCount: sql<number>`count(*)::int`,
+            weightSum: sql<string>`COALESCE(SUM(${articleUsageEvents.contributionWeight}), 0)::text`,
+          })
+          .from(articleUsageEvents)
+          .where(
+            and(
+              eq(articleUsageEvents.revenuePeriod, revenuePeriod),
+              eq(articleUsageEvents.wasCited, true)
+            )
           )
-        )
-        .groupBy(articleUsageEvents.articleId);
+          .groupBy(articleUsageEvents.articleId);
 
-      const citationsByArticle = new Map(periodCounts.map((c) => [c.articleId, c.citedCount]));
-      const ga4BySlug = new Map(ga4Rows.map((r) => [r.slug, r]));
+        const usageByArticle = new Map(
+          periodCounts.map((c) => [
+            c.articleId,
+            { citedCount: c.citedCount, weightSum: Number(c.weightSum || 0) },
+          ])
+        );
+        const ga4BySlug = new Map(ga4Rows.map((r) => [r.slug, r]));
+        const citedIds = periodCounts.map((c) => c.articleId);
+        const ga4Slugs = ga4Rows.map((r) => r.slug);
 
-      const inputs: PostRevenueInput[] = [];
-      for (const art of dbArticles) {
-        const ga4 = ga4BySlug.get(art.slug);
-        const periodCitations = citationsByArticle.get(art.id) ?? 0;
-        if (!ga4 && periodCitations <= 0) continue;
+        const eligibleArticles =
+          citedIds.length > 0 || ga4Slugs.length > 0
+            ? await tx
+                .select({
+                  id: articles.id,
+                  slug: articles.slug,
+                  creatorId: articles.creatorId,
+                  minimumPayout: creatorProfiles.minimumPayout,
+                })
+                .from(articles)
+                .innerJoin(creatorProfiles, eq(articles.creatorId, creatorProfiles.id))
+                .where(
+                  citedIds.length > 0 && ga4Slugs.length > 0
+                    ? sql`(${inArray(articles.id, citedIds)} OR ${inArray(articles.slug, ga4Slugs)})`
+                    : citedIds.length > 0
+                      ? inArray(articles.id, citedIds)
+                      : inArray(articles.slug, ga4Slugs)
+                )
+            : [];
 
-        inputs.push({
-          articleId: art.id,
-          creatorId: art.creatorId,
-          views: ga4?.views ?? 0,
-          grossAdRevenue: ga4?.adRevenue ?? 0,
-          queryContributions: periodCitations,
-          minimumPayout: Number(art.minimumPayout || '50'),
+        const inputs: PostRevenueInput[] = [];
+        for (const art of eligibleArticles) {
+          const ga4 = ga4BySlug.get(art.slug);
+          const usage = usageByArticle.get(art.id);
+          if (!ga4 && (!usage || usage.citedCount <= 0)) continue;
+
+          inputs.push({
+            articleId: art.id,
+            creatorId: art.creatorId,
+            views: ga4?.views ?? 0,
+            grossAdRevenue: ga4?.adRevenue ?? 0,
+            queryContributions: usage?.citedCount ?? 0,
+            contributionWeightSum:
+              usage && usage.weightSum > 0 ? usage.weightSum : (usage?.citedCount ?? 0),
+            minimumPayout: Number(art.minimumPayout || '50'),
+          });
+        }
+
+        const result = calculateRevenueDistribution(inputs, monthlyServerCost, undefined, {
+          subscriptionRevenueUsd,
+          apiRevenueUsd,
         });
-      }
+        const combinedGrossRevenue = result.totalGrossAdRevenue + result.totalSubscriptionApiRevenue;
 
-      const result = calculateRevenueDistribution(inputs, monthlyServerCost, undefined, {
-        subscriptionRevenueUsd,
-        apiRevenueUsd,
-      });
-      const combinedGrossRevenue = result.totalGrossAdRevenue + result.totalSubscriptionApiRevenue;
-
-      await db.transaction(async (tx) => {
         const [revRow] = await tx
           .insert(platformRevenue)
           .values({
@@ -131,6 +168,7 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
           })
           .onConflictDoUpdate({
             target: platformRevenue.revenuePeriod,
+            where: sql`${platformRevenue.status} NOT IN ('closed', 'audited')`,
             set: {
               adRevenue: result.totalGrossAdRevenue.toFixed(4),
               grossRevenue: combinedGrossRevenue.toFixed(4),
@@ -144,6 +182,10 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
           })
           .returning({ id: platformRevenue.id });
 
+        if (!revRow) {
+          return { skipped: true as const, revenuePeriod };
+        }
+
         for (const c of result.creators) {
           await tx
             .insert(creatorEarnings)
@@ -152,6 +194,7 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
               revenuePeriod,
               platformRevenueId: revRow.id,
               totalQueryContributions: c.totalQueryContributions,
+              totalContributionWeight: c.totalContributionWeight.toFixed(6),
               contributionSharePct: c.sharePct.toFixed(4),
               creatorGrossEarnings: c.grossEarnings.toFixed(4),
               creatorNetEarnings: c.netEarnings.toFixed(4),
@@ -161,13 +204,16 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
             })
             .onConflictDoUpdate({
               target: [creatorEarnings.creatorId, creatorEarnings.revenuePeriod],
+              where: ne(creatorEarnings.status, 'paid'),
               set: {
                 totalQueryContributions: c.totalQueryContributions,
+                totalContributionWeight: c.totalContributionWeight.toFixed(6),
                 contributionSharePct: c.sharePct.toFixed(4),
                 creatorGrossEarnings: c.grossEarnings.toFixed(4),
                 creatorNetEarnings: c.netEarnings.toFixed(4),
                 articleCount: c.articleCount,
                 status: c.status,
+                confirmedAt: c.status === 'confirmed' ? new Date() : null,
                 updatedAt: new Date(),
               },
             });
@@ -182,15 +228,19 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
             })
             .where(eq(articles.id, p.articleId));
         }
-      });
 
-      return {
-        revenuePeriod,
-        creatorPool: result.totalCreatorPool,
-        creatorsUpdated: result.creators.length,
-      };
+        return {
+          skipped: false as const,
+          revenuePeriod,
+          creatorPool: result.totalCreatorPool,
+          creatorsUpdated: result.creators.length,
+        };
+      });
     });
 
+    if (distribution.skipped) {
+      return { status: 'skipped', revenuePeriod, reason: 'Closed concurrently' };
+    }
     return { status: 'completed', ...distribution };
   }
 );

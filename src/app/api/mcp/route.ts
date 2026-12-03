@@ -72,6 +72,17 @@ export async function POST(request: NextRequest) {
     const toolName = body?.params?.name;
     const args = body?.params?.arguments || {};
 
+    if (toolName !== 'list_knowledge_categories' && toolName !== 'query_verified_knowledge') {
+      return jsonRpcError(id, -32601, `Unknown tool: ${String(toolName)}`, 400);
+    }
+
+    if (toolName === 'query_verified_knowledge') {
+      const preQuery = typeof args.query === 'string' ? args.query.trim() : '';
+      if (preQuery.length < 2 || preQuery.length > 500) {
+        return jsonRpcError(id, -32602, 'Invalid params: query must be 2 to 500 characters.', 400);
+      }
+    }
+
     // Always require a valid vlm_live_... API key with mcp:read scope for tool execution
     const keyResult = await authenticateAndMeterApiKey(request, 'mcp:read');
     if ('error' in keyResult) {

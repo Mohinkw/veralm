@@ -77,7 +77,11 @@ export async function processArticleEmbeddings(
     const embedding = await generateEmbedding(
       header ? `${header}\n\n${chunk.text}` : chunk.text
     );
-    if (!embedding) continue;
+    if (!embedding) {
+      throw new Error(
+        `[Embeddings] Failed to generate embedding for article ${articleId} chunk ${chunk.index}; aborting to preserve existing index.`
+      );
+    }
 
     prepared.push({
       articleId,

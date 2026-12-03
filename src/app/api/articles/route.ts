@@ -86,6 +86,12 @@ export async function POST(request: NextRequest) {
     const slug = await ensureUniqueSlug(generateSlug(rawTitle));
     const wordCount = rawContent.split(/\s+/).filter(Boolean).length;
     const agreementId = await currentAgreementId(auth.db, auth.creatorId);
+    if (!agreementId && statusArg !== 'draft') {
+      return NextResponse.json(
+        { error: 'Please accept the Creator Licensing Agreement before submitting articles for publication.' },
+        { status: 403 }
+      );
+    }
 
     let finalStatus: 'draft' | 'approved' | 'pending_review' | 'requires_revision' = 'draft';
     let auditSummary: string | null = null;
@@ -169,19 +175,21 @@ export async function POST(request: NextRequest) {
       ).catch(() => null);
 
       try {
-        await processArticleEmbeddings(createdArticle.id, rawContent);
+        await processArticleEmbeddings(createdArticle.id, rawContent, {
+          title: rawTitle,
+          articleVersion: 1,
+        });
       } catch (err) {
         console.warn('[Auto-Approve] Embedding generation warning:', err);
       }
     }
 
-    if (finalStatus !== 'draft') {
+    if (finalStatus === 'pending_review') {
       try {
         await inngest.send({
-          name: finalStatus === 'approved' ? 'article/approved' : 'article/submitted',
+          name: 'article/submitted',
           data: {
             articleId: createdArticle.id,
-            content: rawContent,
           },
         });
       } catch (inngestErr) {

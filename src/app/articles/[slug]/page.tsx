@@ -188,6 +188,7 @@ async function fetchArticle(slugOrId: string) {
       WHERE a.status = 'approved'
         AND (a.licensing_status IS NULL OR a.licensing_status = 'active')
         AND (a.withdrawal_effective_at IS NULL OR a.withdrawal_effective_at > NOW())
+        AND (a.expires_at IS NULL OR a.expires_at > NOW())
         AND (cp.id IS NULL OR cp.is_active = true)
         AND (
           lower(a.slug) = lower($1)
@@ -242,21 +243,23 @@ async function fetchArticle(slugOrId: string) {
     console.warn('[Article Page] Supabase REST fetch error:', err);
   }
 
-  // 3. Demo articles fallback
-  const matched = DEMO_ARTICLES[slugOrId.toLowerCase()];
-  if (matched) {
-    return {
-      id: slugOrId,
-      title: matched.title,
-      slug: slugOrId,
-      author_name: matched.author,
-      excerpt: matched.excerpt,
-      content: matched.content,
-      approved_at: matched.date,
-      composite_quality_score: '96.00',
-      author_tier: 'expert',
-      author_bio: 'Recognized industry practitioner and verified contributor to VeraLM AI Model.',
-    };
+  // 3. Demo articles fallback (non-production only)
+  if (process.env.NODE_ENV !== 'production') {
+    const matched = DEMO_ARTICLES[slugOrId.toLowerCase()];
+    if (matched) {
+      return {
+        id: slugOrId,
+        title: matched.title,
+        slug: slugOrId,
+        author_name: matched.author,
+        excerpt: matched.excerpt,
+        content: matched.content,
+        approved_at: matched.date,
+        composite_quality_score: '96.00',
+        author_tier: 'expert',
+        author_bio: 'Recognized industry practitioner and verified contributor to VeraLM AI Model.',
+      };
+    }
   }
 
   return null;

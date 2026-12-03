@@ -161,9 +161,12 @@ export async function POST(request: NextRequest) {
     const country = request.headers.get('x-vercel-ip-country');
     const regionHint = country && country !== 'XX' ? `Country code ${country}` : null;
 
+    // Only allow multi-turn assistant history for authenticated or API-key sessions to prevent prompt-priming jailbreaks
+    const safeHistory = userId ? sanitizedHistory : [];
+
     // 1. Check semantic/exact query_cache for single-turn queries
-    if (sanitizedHistory.length === 0) {
-      const cached = await lookupQueryCache(cleanQuery, categorySlug, deepMode);
+    if (safeHistory.length === 0) {
+      const cached = await lookupQueryCache(cleanQuery, categorySlug, deepMode, regionHint);
       if (cached) {
         const latencyMs = Date.now() - startTime;
         const citations = cached.vaultRows.map((r, i) => mapCitation(r, i, sessionId));
@@ -250,8 +253,8 @@ export async function POST(request: NextRequest) {
             const isMeta = isConversationalOrMetaQuery(cleanQuery);
             const searchQuery = isMeta
               ? cleanQuery
-              : sanitizedHistory.length > 0
-                ? await rewriteFollowUpQuery(cleanQuery, sanitizedHistory)
+              : safeHistory.length > 0
+                ? await rewriteFollowUpQuery(cleanQuery, safeHistory)
                 : cleanQuery;
 
             const { vaultResults, vaultSource } = isMeta
@@ -274,9 +277,10 @@ export async function POST(request: NextRequest) {
             let finalAnswer = '';
             let finalModel: string | undefined;
             let finalAiSource = 'gemini';
+            let streamTruncated = false;
 
             for await (const chunk of synthesizeSearchAnswerStream(cleanQuery, vaultResults, {
-              history: sanitizedHistory,
+              history: safeHistory,
               regionHint,
               deepMode,
             })) {
@@ -286,13 +290,14 @@ export async function POST(request: NextRequest) {
                 finalAnswer = chunk.answer;
                 finalModel = chunk.modelUsed;
                 finalAiSource = chunk.source;
+                streamTruncated = Boolean(chunk.truncated);
               }
             }
 
             // Keep only sources actually cited in the answer (prevents showing irrelevant sources)
             const filtered = filterAndRenumberCitedSources(finalAnswer, vaultResults);
             finalAnswer = filtered.answer;
-            const citedRows = filtered.rows;
+            const citedRows = streamTruncated ? [] : filtered.rows;
             const citations = citedRows.map((r, i) => mapCitation(r, i, sessionId));
             const articlesUsed = citedRows.map((r) => mapArticle(r, sessionId));
 
@@ -305,25 +310,27 @@ export async function POST(request: NextRequest) {
             );
 
             const latencyMs = Date.now() - startTime;
-            const queryId = await recordSearchAttribution({
-              sessionId,
-              userId,
-              cleanQuery,
-              answer: finalAnswer,
-              latencyMs,
-              modelUsed: finalModel,
-              aiSource: finalAiSource,
-              wasCached: false,
-              vaultResults: citedRows,
-            });
+            const queryId = streamTruncated
+              ? undefined
+              : await recordSearchAttribution({
+                  sessionId,
+                  userId,
+                  cleanQuery,
+                  answer: finalAnswer,
+                  latencyMs,
+                  modelUsed: finalModel,
+                  aiSource: finalAiSource,
+                  wasCached: false,
+                  vaultResults: citedRows,
+                });
 
-            if (sanitizedHistory.length === 0 && finalAiSource === 'gemini' && citedRows.length > 0) {
+            if (!streamTruncated && safeHistory.length === 0 && finalAiSource === 'gemini' && citedRows.length > 0) {
               await storeQueryCache(cleanQuery, categorySlug, deepMode, {
                 answer: finalAnswer,
                 vaultRows: citedRows,
                 vaultSource,
                 modelUsed: finalModel,
-              });
+              }, regionHint);
             }
 
             const feedbackToken = queryId ? createFeedbackToken(queryId, sessionId) : undefined;
@@ -340,9 +347,10 @@ export async function POST(request: NextRequest) {
               })
             );
           } catch (err) {
+            console.error('[Search SSE] Stream failed:', err);
             controller.enqueue(
               encodeSseEvent('error', {
-                error: err instanceof Error ? err.message : 'Streaming failed',
+                error: 'Streaming response interrupted. Please try again.',
               })
             );
           } finally {
@@ -364,8 +372,8 @@ export async function POST(request: NextRequest) {
     const isMeta = isConversationalOrMetaQuery(cleanQuery);
     const searchQuery = isMeta
       ? cleanQuery
-      : sanitizedHistory.length > 0
-        ? await rewriteFollowUpQuery(cleanQuery, sanitizedHistory)
+      : safeHistory.length > 0
+        ? await rewriteFollowUpQuery(cleanQuery, safeHistory)
         : cleanQuery;
 
     const { vaultResults, vaultSource } = isMeta
@@ -378,7 +386,7 @@ export async function POST(request: NextRequest) {
     const synthesized = await synthesizeSearchAnswer(
       cleanQuery,
       vaultResults,
-      { history: sanitizedHistory, regionHint, deepMode }
+      { history: safeHistory, regionHint, deepMode }
     );
     const filtered = filterAndRenumberCitedSources(synthesized.answer, vaultResults);
     const answer = filtered.answer;
@@ -398,13 +406,13 @@ export async function POST(request: NextRequest) {
       vaultResults: citedRows,
     });
 
-    if (sanitizedHistory.length === 0 && aiSource === 'gemini' && citedRows.length > 0) {
+    if (safeHistory.length === 0 && aiSource === 'gemini' && citedRows.length > 0) {
       await storeQueryCache(cleanQuery, categorySlug, deepMode, {
         answer,
         vaultRows: citedRows,
         vaultSource,
         modelUsed,
-      });
+      }, regionHint);
     }
 
     const feedbackToken = queryId ? createFeedbackToken(queryId, sessionId) : undefined;

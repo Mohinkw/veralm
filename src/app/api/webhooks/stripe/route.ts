@@ -1,8 +1,8 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { db } from '@/db/client';
-import { apiCreditTransactions, processedWebhookEvents, users } from '@/db/schema';
+import { apiCreditTransactions, apiKeys, processedWebhookEvents, users } from '@/db/schema';
 import { isValidUuid } from '@/lib/auth/request';
 import { verifyStripeSignature } from '@/lib/stripe-webhook';
 
@@ -76,20 +76,50 @@ async function updateUserSubscriptionTx(
     updatedAt: now,
   };
 
+  let existing:
+    | {
+        id: string;
+        lastBillingEventAt: Date | null;
+        billingProvider: string | null;
+        providerSubscriptionId: string | null;
+      }
+    | undefined;
+
   if (opts.userId && isValidUuid(opts.userId)) {
-    const [existing] = await tx
-      .select({ id: users.id, lastBillingEventAt: users.lastBillingEventAt })
+    [existing] = await tx
+      .select({
+        id: users.id,
+        lastBillingEventAt: users.lastBillingEventAt,
+        billingProvider: users.billingProvider,
+        providerSubscriptionId: users.providerSubscriptionId,
+      })
       .from(users)
       .where(eq(users.id, opts.userId))
       .limit(1);
-
-    if (existing?.lastBillingEventAt && existing.lastBillingEventAt > opts.eventTime) {
-      return;
+  } else {
+    const lookupCond = opts.subscriptionId
+      ? eq(users.providerSubscriptionId, opts.subscriptionId)
+      : opts.customerId
+        ? eq(users.stripeCustomerId, opts.customerId)
+        : opts.email
+          ? eq(users.email, opts.email)
+          : null;
+    if (lookupCond) {
+      [existing] = await tx
+        .select({
+          id: users.id,
+          lastBillingEventAt: users.lastBillingEventAt,
+          billingProvider: users.billingProvider,
+          providerSubscriptionId: users.providerSubscriptionId,
+        })
+        .from(users)
+        .where(lookupCond)
+        .limit(1);
     }
+  }
 
-    if (existing) {
-      await tx.update(users).set(baseSet).where(eq(users.id, existing.id));
-    } else if (opts.tier === 'pro') {
+  if (!existing) {
+    if (opts.tier === 'pro' && opts.userId && isValidUuid(opts.userId)) {
       await tx
         .insert(users)
         .values({
@@ -104,25 +134,25 @@ async function updateUserSubscriptionTx(
     return;
   }
 
-  const lookupCond = opts.subscriptionId
-    ? eq(users.providerSubscriptionId, opts.subscriptionId)
-    : opts.customerId
-      ? eq(users.stripeCustomerId, opts.customerId)
-      : opts.email
-        ? eq(users.email, opts.email)
-        : null;
-
-  if (!lookupCond) return;
-
-  const [existing] = await tx
-    .select({ id: users.id, lastBillingEventAt: users.lastBillingEventAt })
-    .from(users)
-    .where(lookupCond)
-    .limit(1);
-
-  if (existing && (!existing.lastBillingEventAt || existing.lastBillingEventAt <= opts.eventTime)) {
-    await tx.update(users).set(baseSet).where(eq(users.id, existing.id));
+  if (existing.lastBillingEventAt && existing.lastBillingEventAt > opts.eventTime) {
+    return;
   }
+
+  // Prevent stale Stripe downgrades from wiping an active subscription on another provider/subscription
+  if (opts.tier === 'free') {
+    if (existing.billingProvider && existing.billingProvider !== 'stripe') {
+      return;
+    }
+    if (
+      existing.providerSubscriptionId &&
+      opts.subscriptionId &&
+      existing.providerSubscriptionId !== opts.subscriptionId
+    ) {
+      return;
+    }
+  }
+
+  await tx.update(users).set(baseSet).where(eq(users.id, existing.id));
 }
 
 export async function POST(request: NextRequest) {
@@ -158,7 +188,6 @@ export async function POST(request: NextRequest) {
   const eventId = event.id || `${event.type}:${payloadHash.slice(0, 24)}`;
 
   try {
-    // Pre-fetch subscription period end outside DB transaction if needed
     let preFetchedExpiresAt: Date | null = null;
     if (event.type === 'checkout.session.completed' && metadata.type !== 'api_credit_topup') {
       const subId = asString(obj.subscription);
@@ -190,10 +219,21 @@ export async function POST(request: NextRequest) {
           const userId = metadata.userId || asString(obj.client_reference_id);
           const sessionId = asString(obj.id);
           const paymentIntentId = asString(obj.payment_intent);
+          const customerId = asString(obj.customer);
 
           if (metadata.type === 'api_credit_topup') {
-            const amountCents = Number(metadata.amountCents || 0);
-            if (userId && isValidUuid(userId) && Number.isFinite(amountCents) && amountCents > 0) {
+            const currency = (asString(obj.currency) || 'usd').toLowerCase();
+            const settledCents = asNumber(obj.amount_total);
+            const fallbackCents = Number(metadata.amountCents || 0);
+            const amountCents = settledCents !== null ? settledCents : fallbackCents;
+
+            if (
+              currency === 'usd' &&
+              userId &&
+              isValidUuid(userId) &&
+              Number.isFinite(amountCents) &&
+              amountCents > 0
+            ) {
               const idempotencyKey = sessionId || (paymentIntentId ? `pi:${paymentIntentId}` : null);
               const existingTx = idempotencyKey
                 ? await tx
@@ -209,6 +249,7 @@ export async function POST(request: NextRequest) {
                   .update(users)
                   .set({
                     apiCreditBalanceCents: sql`${users.apiCreditBalanceCents} + ${floored}`,
+                    ...(customerId ? { stripeCustomerId: customerId } : {}),
                     updatedAt: new Date(),
                   })
                   .where(eq(users.id, userId))
@@ -220,10 +261,11 @@ export async function POST(request: NextRequest) {
                     amountCents: floored,
                     balanceAfterCents: updatedUser.balance,
                     txType: 'topup',
-                    description: paymentIntentId
-                      ? `Stripe wallet top-up ($${(floored / 100).toFixed(2)}) [${paymentIntentId}]`
-                      : `Stripe wallet top-up ($${(floored / 100).toFixed(2)})`,
+                    description: `Stripe wallet top-up ($${(floored / 100).toFixed(2)})`,
                     stripeSessionId: idempotencyKey,
+                    paymentIntentId,
+                    provider: 'stripe',
+                    providerEventId: eventId,
                   });
                 }
               }
@@ -231,7 +273,6 @@ export async function POST(request: NextRequest) {
             break;
           }
 
-          const customerId = asString(obj.customer);
           const customerDetails =
             obj.customer_details && typeof obj.customer_details === 'object'
               ? (obj.customer_details as StripeObject)
@@ -273,6 +314,16 @@ export async function POST(request: NextRequest) {
               proExpiresAt: periodEnd ? new Date(periodEnd * 1000) : null,
               eventTime,
             });
+          } else if (status === 'past_due') {
+            await updateUserSubscriptionTx(tx, {
+              userId,
+              customerId,
+              subscriptionId,
+              subscriptionStatus: 'past_due',
+              tier: periodEnd && periodEnd * 1000 > Date.now() ? 'pro' : 'free',
+              proExpiresAt: periodEnd ? new Date(periodEnd * 1000) : null,
+              eventTime,
+            });
           } else if (status === 'canceled' || status === 'unpaid' || status === 'incomplete_expired') {
             await updateUserSubscriptionTx(tx, {
               userId,
@@ -306,69 +357,105 @@ export async function POST(request: NextRequest) {
           const chargeId = asString(obj.id) || asString(obj.charge);
           const paymentIntentId = asString(obj.payment_intent);
           const invoiceId = asString(obj.invoice);
-          const amountRefunded = asNumber(obj.amount_refunded) || asNumber(obj.amount);
-          const refundKey = chargeId ? `stripe_${event.type}:${chargeId}` : null;
+          const totalRefundedOrDisputed = Math.floor(
+            asNumber(obj.amount_refunded) ?? asNumber(obj.amount) ?? 0
+          );
 
-          if (customerId) {
-            const [userRow] = await tx
-              .select({ id: users.id, apiCreditBalanceCents: users.apiCreditBalanceCents })
-              .from(users)
-              .where(eq(users.stripeCustomerId, customerId))
+          // 1. Reconcile API wallet top-up via paymentIntentId (works even if stripeCustomerId was NULL)
+          if (paymentIntentId && totalRefundedOrDisputed > 0) {
+            const [topupTx] = await tx
+              .select({
+                userId: apiCreditTransactions.userId,
+                amountCents: apiCreditTransactions.amountCents,
+              })
+              .from(apiCreditTransactions)
+              .where(
+                and(
+                  eq(apiCreditTransactions.paymentIntentId, paymentIntentId),
+                  eq(apiCreditTransactions.txType, 'topup')
+                )
+              )
               .limit(1);
 
-            if (userRow && refundKey) {
-              const piLookup = paymentIntentId ? `pi:${paymentIntentId}` : null;
-              const [topupTx] = paymentIntentId
-                ? await tx
-                    .select({ id: apiCreditTransactions.id, amountCents: apiCreditTransactions.amountCents })
-                    .from(apiCreditTransactions)
-                    .where(
-                      sql`(${apiCreditTransactions.stripeSessionId} = ${piLookup} OR ${apiCreditTransactions.description} LIKE ${'%[' + paymentIntentId + ']%'}) AND ${apiCreditTransactions.txType} = 'topup'`
-                    )
-                    .limit(1)
-                : [];
+            if (topupTx) {
+              const reversals = await tx
+                .select({ amountCents: apiCreditTransactions.amountCents })
+                .from(apiCreditTransactions)
+                .where(
+                  and(
+                    eq(apiCreditTransactions.paymentIntentId, paymentIntentId),
+                    sql`${apiCreditTransactions.txType} IN ('refund', 'dispute')`
+                  )
+                );
+              const alreadyReversed = reversals.reduce(
+                (sum, r) => sum + Math.abs(Number(r.amountCents || 0)),
+                0
+              );
+              const targetReverse = Math.min(topupTx.amountCents, totalRefundedOrDisputed);
+              const deltaCents = Math.max(0, targetReverse - alreadyReversed);
 
-              if (topupTx && amountRefunded && amountRefunded > 0) {
-                const [already] = await tx
-                  .select({ id: apiCreditTransactions.id })
-                  .from(apiCreditTransactions)
-                  .where(eq(apiCreditTransactions.stripeSessionId, refundKey))
+              const latestRefundId =
+                obj.refunds &&
+                typeof obj.refunds === 'object' &&
+                Array.isArray((obj.refunds as StripeObject).data)
+                  ? asString(((obj.refunds as StripeObject).data as StripeObject[])[0]?.id)
+                  : null;
+              const providerRefundId =
+                event.type === 'charge.dispute.created'
+                  ? `dp:${chargeId || eventId}`
+                  : `re:${latestRefundId || `${chargeId || eventId}:${totalRefundedOrDisputed}`}`;
+
+              if (deltaCents > 0) {
+                const [existingUser] = await tx
+                  .select({ balance: users.apiCreditBalanceCents })
+                  .from(users)
+                  .where(eq(users.id, topupTx.userId))
                   .limit(1);
 
-                if (!already) {
-                  const deductCents = Math.min(topupTx.amountCents, Math.floor(amountRefunded));
-                  const [updatedUser] = await tx
-                    .update(users)
-                    .set({
-                      apiCreditBalanceCents: sql`GREATEST(0, ${users.apiCreditBalanceCents} - ${deductCents})`,
-                      updatedAt: new Date(),
-                    })
-                    .where(eq(users.id, userRow.id))
-                    .returning({ balance: users.apiCreditBalanceCents });
+                const [updatedUser] = await tx
+                  .update(users)
+                  .set({
+                    apiCreditBalanceCents: sql`GREATEST(0, ${users.apiCreditBalanceCents} - ${deltaCents})`,
+                    updatedAt: new Date(),
+                  })
+                  .where(eq(users.id, topupTx.userId))
+                  .returning({ balance: users.apiCreditBalanceCents });
 
-                  if (updatedUser) {
-                    await tx.insert(apiCreditTransactions).values({
-                      userId: userRow.id,
-                      amountCents: -deductCents,
-                      balanceAfterCents: updatedUser.balance,
-                      txType: event.type === 'charge.dispute.created' ? 'dispute' : 'refund',
-                      description: `Stripe ${event.type} wallet reversal`,
-                      stripeSessionId: refundKey,
-                    });
+                if (updatedUser) {
+                  await tx.insert(apiCreditTransactions).values({
+                    userId: topupTx.userId,
+                    amountCents: -deltaCents,
+                    balanceAfterCents: updatedUser.balance,
+                    txType: event.type === 'charge.dispute.created' ? 'dispute' : 'refund',
+                    description: `Stripe ${event.type} wallet reversal (${providerRefundId})`,
+                    paymentIntentId,
+                    provider: 'stripe',
+                    providerRefundId,
+                    providerEventId: eventId,
+                  });
+
+                  // Suspend keys if chargeback/refund exceeded remaining balance (unrecovered deficit)
+                  if ((existingUser?.balance ?? 0) < deltaCents) {
+                    await tx
+                      .update(apiKeys)
+                      .set({ isActive: false, disabledReason: 'chargeback_deficit' })
+                      .where(eq(apiKeys.userId, topupTx.userId));
                   }
                 }
-              } else if (invoiceId || event.type === 'charge.dispute.created') {
-                // Full subscription refund or dispute: downgrade Pro entitlement
-                await updateUserSubscriptionTx(tx, {
-                  userId: userRow.id,
-                  customerId,
-                  subscriptionStatus: event.type === 'charge.dispute.created' ? 'disputed' : 'refunded',
-                  tier: 'free',
-                  proExpiresAt: null,
-                  eventTime,
-                });
               }
+              break;
             }
+          }
+
+          // 2. Reconcile Pro subscription refund/dispute
+          if (customerId && (invoiceId || event.type === 'charge.dispute.created')) {
+            await updateUserSubscriptionTx(tx, {
+              customerId,
+              subscriptionStatus: event.type === 'charge.dispute.created' ? 'disputed' : 'refunded',
+              tier: 'free',
+              proExpiresAt: null,
+              eventTime,
+            });
           }
           break;
         }

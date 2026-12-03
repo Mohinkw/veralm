@@ -58,6 +58,26 @@ export async function PATCH(request: NextRequest) {
     const { creatorId, isActive } = validated.data;
 
     const updated = await db.transaction(async (tx) => {
+      const [target] = await tx
+        .select({
+          id: creatorProfiles.id,
+          userId: creatorProfiles.userId,
+          targetRole: users.role,
+        })
+        .from(creatorProfiles)
+        .innerJoin(users, eq(creatorProfiles.userId, users.id))
+        .where(eq(creatorProfiles.id, creatorId))
+        .limit(1);
+
+      if (!target) return { notFound: true as const };
+
+      if (
+        (target.targetRole === 'admin' || target.targetRole === 'superadmin') &&
+        auth.account.role !== 'superadmin'
+      ) {
+        return { forbidden: true as const };
+      }
+
       const [row] = await tx
         .update(creatorProfiles)
         .set({
@@ -72,8 +92,6 @@ export async function PATCH(request: NextRequest) {
           isActive: creatorProfiles.isActive,
         });
 
-      if (!row) return null;
-
       await tx
         .update(users)
         .set({ isActive, updatedAt: new Date() })
@@ -85,17 +103,23 @@ export async function PATCH(request: NextRequest) {
         action: isActive ? 'admin.creator_activated' : 'admin.creator_suspended',
         entityType: 'creator_profiles',
         entityId: creatorId,
-        metadata: { isActive },
+        metadata: { isActive, targetRole: target.targetRole },
       });
 
-      return row;
+      return { creator: row };
     });
 
-    if (!updated) {
+    if ('notFound' in updated) {
       return NextResponse.json({ error: 'Creator not found.' }, { status: 404 });
     }
+    if ('forbidden' in updated) {
+      return NextResponse.json(
+        { error: 'Only superadmin can suspend or modify admin/superadmin accounts.' },
+        { status: 403 }
+      );
+    }
 
-    return NextResponse.json({ creator: updated });
+    return NextResponse.json({ creator: updated.creator });
   } catch (err) {
     console.error('[Admin Creators PATCH] Error:', err);
     return NextResponse.json({ error: 'Could not update creator status.' }, { status: 500 });

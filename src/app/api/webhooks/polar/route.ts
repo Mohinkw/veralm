@@ -1,8 +1,8 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { and, eq, or, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { db } from '@/db/client';
-import { apiCreditTransactions, processedWebhookEvents, users } from '@/db/schema';
+import { apiCreditTransactions, apiKeys, processedWebhookEvents, users } from '@/db/schema';
 import { isValidUuid } from '@/lib/auth/request';
 import { verifyPolarWebhookSignature } from '@/lib/polar-webhook';
 
@@ -12,6 +12,10 @@ function asString(v: unknown): string | null {
   return typeof v === 'string' && v.trim() ? v.trim() : null;
 }
 
+function asNumber(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) ? v : null;
+}
+
 function asMetadata(v: unknown): Record<string, string> {
   if (!v || typeof v !== 'object') return {};
   const out: Record<string, string> = {};
@@ -19,6 +23,23 @@ function asMetadata(v: unknown): Record<string, string> {
     if (typeof val === 'string') out[k] = val;
   }
   return out;
+}
+
+function resolvePolarEventTime(event: { timestamp?: unknown; data?: PolarObj }, webhookTs: string | null): Date {
+  const candidates = [
+    event.data?.modified_at,
+    event.data?.updated_at,
+    event.data?.created_at,
+    event.timestamp,
+  ];
+  for (const cand of candidates) {
+    if (typeof cand === 'string' && cand.trim()) {
+      const parsed = new Date(cand);
+      if (!Number.isNaN(parsed.getTime())) return parsed;
+    }
+  }
+  const tsNum = Number(webhookTs);
+  return Number.isFinite(tsNum) && tsNum > 0 ? new Date(tsNum * 1000) : new Date();
 }
 
 async function setProTierTx(
@@ -44,20 +65,44 @@ async function setProTierTx(
     updatedAt: now,
   };
 
+  let existing:
+    | {
+        id: string;
+        lastBillingEventAt: Date | null;
+        billingProvider: string | null;
+        providerSubscriptionId: string | null;
+      }
+    | undefined;
+
   if (opts.userId && isValidUuid(opts.userId)) {
-    const [existing] = await tx
-      .select({ id: users.id, lastBillingEventAt: users.lastBillingEventAt })
+    [existing] = await tx
+      .select({
+        id: users.id,
+        lastBillingEventAt: users.lastBillingEventAt,
+        billingProvider: users.billingProvider,
+        providerSubscriptionId: users.providerSubscriptionId,
+      })
       .from(users)
       .where(eq(users.id, opts.userId))
       .limit(1);
+  } else if (opts.subscriptionId || opts.email) {
+    const cond = opts.subscriptionId
+      ? eq(users.providerSubscriptionId, opts.subscriptionId)
+      : eq(users.email, opts.email!);
+    [existing] = await tx
+      .select({
+        id: users.id,
+        lastBillingEventAt: users.lastBillingEventAt,
+        billingProvider: users.billingProvider,
+        providerSubscriptionId: users.providerSubscriptionId,
+      })
+      .from(users)
+      .where(cond)
+      .limit(1);
+  }
 
-    if (existing?.lastBillingEventAt && existing.lastBillingEventAt > opts.eventTime) {
-      return;
-    }
-
-    if (existing) {
-      await tx.update(users).set(baseSet).where(eq(users.id, existing.id));
-    } else if (opts.tier === 'pro') {
+  if (!existing) {
+    if (opts.tier === 'pro' && opts.userId && isValidUuid(opts.userId)) {
       await tx
         .insert(users)
         .values({
@@ -72,20 +117,24 @@ async function setProTierTx(
     return;
   }
 
-  if (opts.subscriptionId || opts.email) {
-    const cond = opts.subscriptionId
-      ? eq(users.providerSubscriptionId, opts.subscriptionId)
-      : eq(users.email, opts.email!);
-    const [existing] = await tx
-      .select({ id: users.id, lastBillingEventAt: users.lastBillingEventAt })
-      .from(users)
-      .where(cond)
-      .limit(1);
+  if (existing.lastBillingEventAt && existing.lastBillingEventAt > opts.eventTime) {
+    return;
+  }
 
-    if (existing && (!existing.lastBillingEventAt || existing.lastBillingEventAt <= opts.eventTime)) {
-      await tx.update(users).set(baseSet).where(eq(users.id, existing.id));
+  if (opts.tier === 'free') {
+    if (existing.billingProvider && existing.billingProvider !== 'polar') {
+      return;
+    }
+    if (
+      existing.providerSubscriptionId &&
+      opts.subscriptionId &&
+      existing.providerSubscriptionId !== opts.subscriptionId
+    ) {
+      return;
     }
   }
+
+  await tx.update(users).set(baseSet).where(eq(users.id, existing.id));
 }
 
 export async function POST(request: NextRequest) {
@@ -114,9 +163,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Invalid Polar webhook signature.' }, { status: 400 });
   }
 
-  let event: { type?: string; data?: PolarObj };
+  let event: { type?: string; timestamp?: unknown; data?: PolarObj };
   try {
-    event = JSON.parse(rawBody) as { type?: string; data?: PolarObj };
+    event = JSON.parse(rawBody) as { type?: string; timestamp?: unknown; data?: PolarObj };
   } catch {
     return NextResponse.json({ error: 'Invalid JSON payload.' }, { status: 400 });
   }
@@ -131,8 +180,7 @@ export async function POST(request: NextRequest) {
   const periodEndStr = asString(data.current_period_end);
   const periodEnd = periodEndStr ? new Date(periodEndStr) : null;
 
-  const tsNum = Number(webhookTs);
-  const eventTime = Number.isFinite(tsNum) && tsNum > 0 ? new Date(tsNum * 1000) : new Date();
+  const eventTime = resolvePolarEventTime(event, webhookTs);
   const payloadHash = crypto.createHash('sha256').update(rawBody).digest('hex');
   const eventId = webhookId || `${event.type || 'unknown'}:${payloadHash.slice(0, 24)}`;
 
@@ -189,14 +237,15 @@ export async function POST(request: NextRequest) {
                   : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
               eventTime,
             });
-          } else if (status === 'canceled') {
-            const stillActive =
-              Boolean(periodEnd && !Number.isNaN(periodEnd.getTime()) && periodEnd.getTime() > Date.now());
+          } else if (status === 'canceled' || status === 'past_due') {
+            const stillActive = Boolean(
+              periodEnd && !Number.isNaN(periodEnd.getTime()) && periodEnd.getTime() > Date.now()
+            );
             await setProTierTx(tx, {
               userId,
               email,
               subscriptionId,
-              subscriptionStatus: 'canceled',
+              subscriptionStatus: status,
               tier: stillActive ? 'pro' : 'free',
               proExpiresAt: stillActive ? periodEnd : null,
               eventTime,
@@ -212,6 +261,22 @@ export async function POST(request: NextRequest) {
               eventTime,
             });
           }
+          break;
+        }
+
+        case 'subscription.canceled': {
+          const stillActive = Boolean(
+            periodEnd && !Number.isNaN(periodEnd.getTime()) && periodEnd.getTime() > Date.now()
+          );
+          await setProTierTx(tx, {
+            userId,
+            email,
+            subscriptionId,
+            subscriptionStatus: 'canceled',
+            tier: stillActive ? 'pro' : 'free',
+            proExpiresAt: stillActive ? periodEnd : null,
+            eventTime,
+          });
           break;
         }
 
@@ -237,8 +302,18 @@ export async function POST(request: NextRequest) {
           if (!isPaid || metadata.type !== 'api_credit_topup') break;
 
           const orderId = asString(data.id);
-          const rawAmount = Number(metadata.amountCents || data.amount || data.subtotal_amount || 0);
-          if (userId && isValidUuid(userId) && Number.isFinite(rawAmount) && rawAmount > 0 && orderId) {
+          const currency = (asString(data.currency) || 'usd').toLowerCase();
+          // Credit strictly from Polar's settled order amount, never untrusted metadata
+          const settledCents = asNumber(data.amount) ?? asNumber(data.subtotal_amount);
+
+          if (
+            currency === 'usd' &&
+            userId &&
+            isValidUuid(userId) &&
+            settledCents !== null &&
+            settledCents > 0 &&
+            orderId
+          ) {
             const idempotencyKey = `polar:${orderId}`;
             const [existingTx] = await tx
               .select({ id: apiCreditTransactions.id })
@@ -247,7 +322,7 @@ export async function POST(request: NextRequest) {
               .limit(1);
 
             if (!existingTx) {
-              const amountCents = Math.floor(rawAmount);
+              const amountCents = Math.floor(settledCents);
               const [updatedUser] = await tx
                 .update(users)
                 .set({
@@ -265,6 +340,9 @@ export async function POST(request: NextRequest) {
                   txType: 'topup',
                   description: `Polar wallet top-up ($${(amountCents / 100).toFixed(2)})`,
                   stripeSessionId: idempotencyKey,
+                  paymentIntentId: orderId,
+                  provider: 'polar',
+                  providerEventId: eventId,
                 });
               }
             }
@@ -287,38 +365,68 @@ export async function POST(request: NextRequest) {
             });
           } else if (orderId) {
             const origKey = `polar:${orderId}`;
-            const refundKey = `polar_refund:${orderId}`;
             const [origTx] = await tx
               .select({ userId: apiCreditTransactions.userId, amountCents: apiCreditTransactions.amountCents })
               .from(apiCreditTransactions)
               .where(eq(apiCreditTransactions.stripeSessionId, origKey))
               .limit(1);
 
-            const [alreadyRefunded] = await tx
-              .select({ id: apiCreditTransactions.id })
-              .from(apiCreditTransactions)
-              .where(eq(apiCreditTransactions.stripeSessionId, refundKey))
-              .limit(1);
+            if (origTx && origTx.amountCents > 0) {
+              const totalRefundedCents = Math.floor(
+                asNumber(data.refunded_amount) ?? origTx.amountCents
+              );
+              const reversals = await tx
+                .select({ amountCents: apiCreditTransactions.amountCents })
+                .from(apiCreditTransactions)
+                .where(
+                  and(
+                    eq(apiCreditTransactions.paymentIntentId, orderId),
+                    eq(apiCreditTransactions.txType, 'refund')
+                  )
+                );
+              const alreadyReversed = reversals.reduce(
+                (sum, r) => sum + Math.abs(Number(r.amountCents || 0)),
+                0
+              );
+              const targetReverse = Math.min(origTx.amountCents, totalRefundedCents);
+              const deltaCents = Math.max(0, targetReverse - alreadyReversed);
 
-            if (origTx && origTx.amountCents > 0 && !alreadyRefunded) {
-              const [updatedUser] = await tx
-                .update(users)
-                .set({
-                  apiCreditBalanceCents: sql`GREATEST(0, ${users.apiCreditBalanceCents} - ${origTx.amountCents})`,
-                  updatedAt: new Date(),
-                })
-                .where(eq(users.id, origTx.userId))
-                .returning({ balance: users.apiCreditBalanceCents });
+              if (deltaCents > 0) {
+                const [existingUser] = await tx
+                  .select({ balance: users.apiCreditBalanceCents })
+                  .from(users)
+                  .where(eq(users.id, origTx.userId))
+                  .limit(1);
 
-              if (updatedUser) {
-                await tx.insert(apiCreditTransactions).values({
-                  userId: origTx.userId,
-                  amountCents: -origTx.amountCents,
-                  balanceAfterCents: updatedUser.balance,
-                  txType: 'refund',
-                  description: `Polar order refund (${orderId})`,
-                  stripeSessionId: refundKey,
-                });
+                const [updatedUser] = await tx
+                  .update(users)
+                  .set({
+                    apiCreditBalanceCents: sql`GREATEST(0, ${users.apiCreditBalanceCents} - ${deltaCents})`,
+                    updatedAt: new Date(),
+                  })
+                  .where(eq(users.id, origTx.userId))
+                  .returning({ balance: users.apiCreditBalanceCents });
+
+                if (updatedUser) {
+                  await tx.insert(apiCreditTransactions).values({
+                    userId: origTx.userId,
+                    amountCents: -deltaCents,
+                    balanceAfterCents: updatedUser.balance,
+                    txType: 'refund',
+                    description: `Polar order refund (${orderId})`,
+                    paymentIntentId: orderId,
+                    provider: 'polar',
+                    providerRefundId: `polar_refund:${orderId}:${targetReverse}`,
+                    providerEventId: eventId,
+                  });
+
+                  if ((existingUser?.balance ?? 0) < deltaCents) {
+                    await tx
+                      .update(apiKeys)
+                      .set({ isActive: false, disabledReason: 'chargeback_deficit' })
+                      .where(eq(apiKeys.userId, origTx.userId));
+                  }
+                }
               }
             }
           }

@@ -79,11 +79,16 @@ export default function AdminCreatorsPage() {
   };
 
   const exportCsv = () => {
+    const safeCell = (val: string) => {
+      const s = String(val ?? '');
+      const neutralized = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+      return `"${neutralized.replace(/"/g, '""')}"`;
+    };
     const header = ['Name', 'Email', 'Tier', 'Approved Articles', 'Citations', 'Lifetime Earned', 'Payout Methods', 'Status'];
     const lines = creators.map((c) => [
-      `"${c.displayName.replace(/"/g, '""')}"`,
-      `"${c.email.replace(/"/g, '""')}"`,
-      c.reputationTier,
+      safeCell(c.displayName),
+      safeCell(c.email),
+      safeCell(c.reputationTier),
       c.totalArticlesApproved,
       c.totalQueryContributions,
       Number(c.totalLifetimeEarnings || 0).toFixed(2),

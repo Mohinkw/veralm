@@ -213,8 +213,10 @@ export async function searchKnowledgeBase(
             AND a.licensing_status = 'active'
             AND a.freshness_status NOT IN ('outdated', 'superseded')
             AND (a.withdrawal_effective_at IS NULL OR a.withdrawal_effective_at > NOW())
+            AND (a.expires_at IS NULL OR a.expires_at > NOW())
             AND (cp.is_active IS NULL OR cp.is_active = true)
             AND ae.embedding IS NOT NULL
+            AND ae.embedding_model = 'gemini-embedding-001'
             AND ae.article_version = a.version_number
             AND (1 - (ae.embedding <=> $1::vector)) >= 0.65
             ${catClause}
@@ -278,6 +280,7 @@ export async function searchKnowledgeBase(
           AND a.licensing_status = 'active'
           AND a.freshness_status NOT IN ('outdated', 'superseded')
           AND (a.withdrawal_effective_at IS NULL OR a.withdrawal_effective_at > NOW())
+          AND (a.expires_at IS NULL OR a.expires_at > NOW())
           AND (cp.is_active IS NULL OR cp.is_active = true)
           ${catClause}
           AND (
@@ -346,8 +349,13 @@ export async function searchKnowledgeBase(
   return { vaultResults, vaultSource };
 }
 
-function buildCacheKey(query: string, categorySlug?: string | null, deepMode?: boolean): string {
-  const norm = `${query.trim().toLowerCase().replace(/\s+/g, ' ')}::${categorySlug || 'all'}::${deepMode ? 'deep' : 'std'}`;
+function buildCacheKey(
+  query: string,
+  categorySlug?: string | null,
+  deepMode?: boolean,
+  regionHint?: string | null
+): string {
+  const norm = `${query.trim().toLowerCase().replace(/\s+/g, ' ')}::${categorySlug || 'all'}::${deepMode ? 'deep' : 'std'}::${regionHint || 'global'}`;
   return crypto.createHash('sha256').update(norm).digest('hex');
 }
 
@@ -361,10 +369,11 @@ export interface CachedSearchPayload {
 export async function lookupQueryCache(
   query: string,
   categorySlug?: string | null,
-  deepMode?: boolean
+  deepMode?: boolean,
+  regionHint?: string | null
 ): Promise<CachedSearchPayload | null> {
   try {
-    const hash = buildCacheKey(query, categorySlug, deepMode);
+    const hash = buildCacheKey(query, categorySlug, deepMode, regionHint);
     const res = await executeRawSQL(
       `SELECT id, cached_response, model_used
        FROM query_cache
@@ -396,6 +405,7 @@ export async function lookupQueryCache(
            AND a.licensing_status = 'active'
            AND a.freshness_status NOT IN ('outdated', 'superseded')
            AND (a.withdrawal_effective_at IS NULL OR a.withdrawal_effective_at > NOW())
+           AND (a.expires_at IS NULL OR a.expires_at > NOW())
            AND (cp.is_active IS NULL OR cp.is_active = true)`,
         [citedIds]
       );
@@ -436,11 +446,12 @@ export async function storeQueryCache(
   query: string,
   categorySlug: string | null | undefined,
   deepMode: boolean | undefined,
-  payload: CachedSearchPayload
+  payload: CachedSearchPayload,
+  regionHint?: string | null
 ): Promise<void> {
   try {
     if (!payload.answer || payload.vaultRows.length === 0) return;
-    const hash = buildCacheKey(query, categorySlug, deepMode);
+    const hash = buildCacheKey(query, categorySlug, deepMode, regionHint);
     const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     const articleIds = payload.vaultRows
       .map((r) => r.article_id)
@@ -474,7 +485,7 @@ export async function storeQueryCache(
 }
 
 function escapeSourceTag(text: string): string {
-  return text.replace(/<\/verified_source>/gi, '&lt;/verified_source&gt;');
+  return text.replace(/<(\/?verified_source\b[^>]*)>/gi, '&lt;$1&gt;');
 }
 
 export { extractCitedIndices };

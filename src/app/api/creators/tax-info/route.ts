@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { eq } from 'drizzle-orm';
 import { parseJsonObject, requireCreator } from '@/lib/auth/request';
@@ -5,11 +6,47 @@ import { db } from '@/db/client';
 import { auditLog, creatorProfiles } from '@/db/schema';
 import { isRateLimited } from '@/lib/rate-limit';
 
+function getTaxEncryptionKey(): Buffer {
+  const seed =
+    process.env.TAX_ENCRYPTION_KEY?.trim() ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
+    'dev-tax-fallback-key';
+  return crypto.createHash('sha256').update(seed).digest();
+}
+
+function encryptTaxValue(plain: string): string {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getTaxEncryptionKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `enc:v1:${iv.toString('base64url')}:${tag.toString('base64url')}:${encrypted.toString('base64url')}`;
+}
+
+function decryptTaxValue(stored: string): string {
+  if (!stored.startsWith('enc:v1:')) return stored;
+  try {
+    const [, , ivB64, tagB64, dataB64] = stored.split(':');
+    const decipher = crypto.createDecipheriv(
+      'aes-256-gcm',
+      getTaxEncryptionKey(),
+      Buffer.from(ivB64, 'base64url')
+    );
+    decipher.setAuthTag(Buffer.from(tagB64, 'base64url'));
+    return Buffer.concat([
+      decipher.update(Buffer.from(dataB64, 'base64url')),
+      decipher.final(),
+    ]).toString('utf8');
+  } catch {
+    return '****';
+  }
+}
+
 function parseStoredTaxId(raw: string | null): { taxFormType: 'w9' | 'w8ben' | null; taxIdMasked: string | null } {
   if (!raw) return { taxFormType: null, taxIdMasked: null };
-  const [prefix, value] = raw.includes(':') ? raw.split(':', 2) : ['', raw];
+  const decrypted = decryptTaxValue(raw);
+  const [prefix, value] = decrypted.includes(':') ? decrypted.split(':', 2) : ['', decrypted];
   const formType = prefix.toLowerCase() === 'w9' ? 'w9' : prefix.toLowerCase() === 'w8ben' ? 'w8ben' : null;
-  const clean = value || raw;
+  const clean = value || decrypted;
   const masked = clean.length <= 4 ? '****' : `****${clean.slice(-4)}`;
   return { taxFormType: formType, taxIdMasked: masked };
 }
@@ -75,7 +112,7 @@ export async function POST(request: NextRequest) {
       .update(creatorProfiles)
       .set({
         taxCountry,
-        taxId: `${taxFormType.toUpperCase()}:${taxId}`,
+        taxId: encryptTaxValue(`${taxFormType.toUpperCase()}:${taxId}`),
         updatedAt: new Date(),
       })
       .where(eq(creatorProfiles.id, auth.creatorId))
