@@ -3,7 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 const DEFAULT_SUPABASE_URL = 'https://yabkgewlphzovqdwuihd.supabase.co';
 const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_yqWU2uJREvONK_Mr8yX-1Q_kVp659fE';
 
-function resolveSupabaseUrl(): string {
+function resolveSupabaseUrl(strictRuntime = false): string {
   const raw = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
   if (raw) {
     try {
@@ -14,17 +14,18 @@ function resolveSupabaseUrl(): string {
     } catch {
       // fall through
     }
-    if (process.env.NODE_ENV === 'production') {
-      throw new Error('[Supabase] NEXT_PUBLIC_SUPABASE_URL must be a valid HTTP or HTTPS URL in production.');
+    if (strictRuntime && process.env.NODE_ENV === 'production') {
+      throw new Error('[Supabase] NEXT_PUBLIC_SUPABASE_URL must be a valid HTTP or HTTPS URL.');
     }
-    console.warn('[Supabase] Invalid NEXT_PUBLIC_SUPABASE_URL in env; using development fallback.');
-  } else if (process.env.NODE_ENV === 'production') {
+    console.warn('[Supabase] Invalid NEXT_PUBLIC_SUPABASE_URL in env; using fallback URL.');
+  } else if (strictRuntime && process.env.NODE_ENV === 'production' && process.env.NEXT_PHASE !== 'phase-production-build') {
     throw new Error('[Supabase] NEXT_PUBLIC_SUPABASE_URL is required in production.');
   }
   return DEFAULT_SUPABASE_URL;
 }
 
-const supabaseUrl = resolveSupabaseUrl();
+// Never throw at module-import time so Next.js build-time "Collecting page data" succeeds
+const supabaseUrl = resolveSupabaseUrl(false);
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() || DEFAULT_SUPABASE_ANON_KEY;
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
@@ -37,7 +38,7 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
 
 // Server-side client with service role key (for server-verified API & admin operations)
 export function createServerClient() {
-  const url = resolveSupabaseUrl();
+  const url = resolveSupabaseUrl(true);
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
   if (!serviceKey || serviceKey.includes('placeholder')) {
     if (process.env.NODE_ENV === 'production') {

@@ -5,9 +5,6 @@ import * as schema from './schema';
 const caCert = process.env.DATABASE_CA_CERT?.replace(/\\n/g, '\n');
 
 const connectionString = process.env.DATABASE_URL?.trim();
-if (!connectionString && process.env.NODE_ENV === 'production') {
-  throw new Error('[DB] DATABASE_URL must be configured in production.');
-}
 
 const pool = new Pool({
   connectionString: connectionString || 'postgresql://postgres:postgres@127.0.0.1:5432/postgres',
