@@ -11,6 +11,13 @@ function getTaxEncryptionKey(): Buffer {
   if (configured) {
     return crypto.createHash('sha256').update(configured).digest();
   }
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (serviceKey) {
+    return crypto
+      .createHmac('sha256', serviceKey)
+      .update('veralm-tax-encryption-v1')
+      .digest();
+  }
   if (process.env.NODE_ENV === 'production') {
     throw new Error('[TaxInfo] TAX_ENCRYPTION_KEY must be configured in production.');
   }

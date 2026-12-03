@@ -5,6 +5,14 @@ const EPHEMERAL_FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
 function getSigningSecret(): string {
   const secret = process.env.CITATION_SECRET?.trim();
   if (secret) return secret;
+  const fallbackBase =
+    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || process.env.SUPABASE_JWT_SECRET?.trim();
+  if (fallbackBase) {
+    return crypto
+      .createHmac('sha256', fallbackBase)
+      .update('veralm-citation-signing-v1')
+      .digest('hex');
+  }
   if (process.env.NODE_ENV === 'production') {
     throw new Error('[CitationToken] CITATION_SECRET must be configured in production.');
   }
