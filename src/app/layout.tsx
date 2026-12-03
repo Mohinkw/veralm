@@ -36,7 +36,7 @@ export const metadata: Metadata = {
     template: '%s | VeraLM',
   },
   description:
-    'Get direct AI model intelligence grounded in actual, latest, human-verified creator publications. Distributing royalties to expert bloggers and knowledge creators.',
+    'Get verified AI answers grounded in expert-authored Knowledge Vault articles, complete with real citations and fair creator royalties.',
   keywords: [
     'AI model',
     'VeraLM AI model',
@@ -77,16 +77,25 @@ export const metadata: Metadata = {
     type: 'website',
     locale: 'en_US',
     url: siteUrl,
-    title: 'VeraLM - The AI Model Powered by Real Human Answers',
+    title: 'VeraLM - The Frontier AI Model Powered by Real Human Knowledge',
     description:
-      'Get direct AI chat replies grounded in actual, latest, human-verified answers.',
+      'Get verified AI answers grounded in expert-authored Knowledge Vault articles, complete with real citations and fair creator royalties.',
     siteName: 'VeraLM',
+    images: [
+      {
+        url: '/opengraph-image',
+        width: 1200,
+        height: 630,
+        alt: 'VeraLM - Verified Human-Knowledge AI',
+      },
+    ],
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'VeraLM - The AI Model Powered by Real Human Answers',
+    title: 'VeraLM - The Frontier AI Model Powered by Real Human Knowledge',
     description:
-      'Get direct AI chat replies grounded in actual, latest, human-verified answers.',
+      'Get verified AI answers grounded in expert-authored Knowledge Vault articles, complete with real citations and fair creator royalties.',
+    images: ['/opengraph-image'],
   },
 };
 

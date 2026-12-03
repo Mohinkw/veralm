@@ -968,7 +968,7 @@ export default function AIChatPage() {
                   VeraLM AI Model
                 </h1>
                 <p className="text-sm text-muted-foreground max-w-md mx-auto">
-                  Grounded directly on verified human creator publications with inline source citations and abstention when evidence is missing.
+                  Grounded in expert-written Knowledge Vault articles with inline source citations and fair creator royalties.
                 </p>
               </div>
 
@@ -1069,6 +1069,60 @@ export default function AIChatPage() {
                   </button>
                 ))}
               </div>
+
+              {/* Crawlable Platform Overview & Internal Links for SEO */}
+              <section
+                aria-label="About VeraLM Knowledge Vault"
+                className="pt-8 mt-4 border-t border-border/50 text-left space-y-4"
+              >
+                <div className="grid sm:grid-cols-2 gap-4 text-xs text-muted-foreground leading-relaxed">
+                  <div className="space-y-1.5">
+                    <h2 className="text-xs font-semibold uppercase tracking-wider text-foreground">
+                      Verified Human Knowledge Vault
+                    </h2>
+                    <p>
+                      VeraLM combines hybrid vector and full-text retrieval over expert-reviewed articles with real-time AI synthesis. Every Knowledge Vault answer links directly to the cited source passage so readers can verify claims in context.
+                    </p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <h2 className="text-xs font-semibold uppercase tracking-wider text-foreground">
+                      Built for Creators &amp; Developers
+                    </h2>
+                    <p>
+                      Human authors retain 100% copyright ownership and earn up to 90% of net platform royalties from verified citations. Developers can also integrate grounded retrieval via our REST Grounding API and Model Context Protocol (MCP) server.
+                    </p>
+                  </div>
+                </div>
+                <nav
+                  aria-label="Explore VeraLM"
+                  className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 pt-1 text-xs font-medium text-muted-foreground"
+                >
+                  <Link href="/categories" className="hover:text-primary transition-colors">
+                    Browse Categories
+                  </Link>
+                  <Link href="/creators" className="hover:text-primary transition-colors">
+                    Creator Studio
+                  </Link>
+                  <Link href="/leaderboard" className="hover:text-primary transition-colors">
+                    Top Creators
+                  </Link>
+                  <Link href="/developers" className="hover:text-primary transition-colors">
+                    Grounding API &amp; MCP
+                  </Link>
+                  <Link href="/pro" className="hover:text-primary transition-colors">
+                    VeraLM Pro
+                  </Link>
+                  <Link href="/blog" className="hover:text-primary transition-colors">
+                    Blog
+                  </Link>
+                  <Link href="/licensing" className="hover:text-primary transition-colors">
+                    Creator Licensing
+                  </Link>
+                  <Link href="/about" className="hover:text-primary transition-colors">
+                    About VeraLM
+                  </Link>
+                </nav>
+              </section>
 
               <div className="pt-4 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                 <span>Free AI Chatbot</span>
