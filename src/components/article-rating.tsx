@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { ShieldCheck, Star } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { supabase } from '@/lib/supabase';
@@ -14,6 +15,7 @@ export function ArticleRating({ articleId, platformRatingOutOf10 }: ArticleRatin
   const [averageRating, setAverageRating] = useState<number | null>(null);
   const [totalRatings, setTotalRatings] = useState(0);
   const [userRating, setUserRating] = useState<number | null>(null);
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -22,6 +24,7 @@ export function ArticleRating({ articleId, platformRatingOutOf10 }: ArticleRatin
     async function load() {
       try {
         const { data: { session } } = await supabase.auth.getSession();
+        setIsLoggedIn(Boolean(session?.access_token));
         const headers: Record<string, string> = {};
         if (session?.access_token) {
           headers.Authorization = `Bearer ${session.access_token}`;
@@ -44,15 +47,21 @@ export function ArticleRating({ articleId, platformRatingOutOf10 }: ArticleRatin
   }, [articleId]);
 
   const submitRating = async (score: number) => {
+    if (!isLoggedIn || userRating !== null) return;
     setSaving(true);
     setSavedMsg(null);
     setErrorMsg(null);
     try {
       const { data: { session } } = await supabase.auth.getSession();
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (session?.access_token) {
-        headers.Authorization = `Bearer ${session.access_token}`;
+      if (!session?.access_token) {
+        setIsLoggedIn(false);
+        setErrorMsg('Please sign in to rate this article.');
+        return;
       }
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${session.access_token}`,
+      };
       const res = await fetch(`/api/articles/${encodeURIComponent(articleId)}/rating`, {
         method: 'POST',
         headers,
@@ -106,17 +115,19 @@ export function ArticleRating({ articleId, platformRatingOutOf10 }: ArticleRatin
       <div className="flex flex-wrap items-center gap-1.5">
         {Array.from({ length: 10 }, (_, idx) => idx + 1).map((score) => {
           const active = userRating === score;
+          const disabled = saving || !isLoggedIn || userRating !== null;
           return (
             <button
               key={score}
               type="button"
-              disabled={saving}
+              disabled={disabled}
               onClick={() => submitRating(score)}
               className={cn(
                 'h-9 w-9 rounded-lg text-xs font-bold border transition-all',
                 active
                   ? 'bg-primary text-primary-foreground border-primary shadow-sm'
-                  : 'bg-background border-border text-foreground hover:bg-accent hover:border-primary/40'
+                  : 'bg-background border-border text-foreground hover:bg-accent hover:border-primary/40',
+                disabled && !active && 'opacity-50 cursor-not-allowed hover:bg-background hover:border-border'
               )}
               aria-label={`Rate ${score} out of 10`}
             >
@@ -125,6 +136,20 @@ export function ArticleRating({ articleId, platformRatingOutOf10 }: ArticleRatin
           );
         })}
       </div>
+
+      {!isLoggedIn && (
+        <p className="text-xs text-muted-foreground">
+          <Link href="/login" className="text-primary font-semibold hover:underline">
+            Sign in
+          </Link>{' '}
+          to submit a rating (one rating per user).
+        </p>
+      )}
+      {isLoggedIn && userRating !== null && !savedMsg && (
+        <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
+          You rated this article {userRating}/10.
+        </p>
+      )}
 
       {savedMsg && (
         <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400">{savedMsg}</p>

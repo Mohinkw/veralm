@@ -4,11 +4,11 @@ import { and, avg, count, eq, gt, isNull, or } from 'drizzle-orm';
 import { db } from '@/db/client';
 import { articleRatings, articles, users } from '@/db/schema';
 import { createServerClient } from '@/lib/supabase';
-import { isValidUuid, parseJsonObject } from '@/lib/auth/request';
+import { isValidUuid, parseJsonObject, requireUser } from '@/lib/auth/request';
 import { verifySignedSessionCookie } from '@/lib/citation-token';
 import { extractClientIp, isRateLimited } from '@/lib/rate-limit';
 
-async function resolveRater(request: NextRequest): Promise<{ raterKey: string; userId: string | null }> {
+async function resolveOptionalUser(request: NextRequest): Promise<{ raterKey: string | null; userId: string | null }> {
   const authHeader = request.headers.get('authorization');
   const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
   if (token) {
@@ -23,20 +23,16 @@ async function resolveRater(request: NextRequest): Promise<{ raterKey: string; u
     }
   }
 
-  // Only accept cryptographically signed reader cookie
   const signedReader = request.cookies.get('veralm_reader_uid')?.value;
   const verifiedUid = verifySignedSessionCookie(signedReader);
   if (verifiedUid) {
     return { raterKey: `user:${verifiedUid}`, userId: verifiedUid };
   }
 
-  const ip = extractClientIp(request);
-  const ua = request.headers.get('user-agent') || 'unknown';
-  const hash = crypto.createHash('sha256').update(`${ip}|${ua}`).digest('hex').slice(0, 24);
-  return { raterKey: `anon:${hash}`, userId: null };
+  return { raterKey: null, userId: null };
 }
 
-async function getStats(articleId: string, raterKey: string) {
+async function getStats(articleId: string, raterKey: string | null) {
   const [agg] = await db
     .select({
       avgRating: avg(articleRatings.rating),
@@ -45,11 +41,15 @@ async function getStats(articleId: string, raterKey: string) {
     .from(articleRatings)
     .where(eq(articleRatings.articleId, articleId));
 
-  const [own] = await db
-    .select({ rating: articleRatings.rating })
-    .from(articleRatings)
-    .where(and(eq(articleRatings.articleId, articleId), eq(articleRatings.raterKey, raterKey)))
-    .limit(1);
+  const own = raterKey
+    ? (
+        await db
+          .select({ rating: articleRatings.rating })
+          .from(articleRatings)
+          .where(and(eq(articleRatings.articleId, articleId), eq(articleRatings.raterKey, raterKey)))
+          .limit(1)
+      )[0]
+    : undefined;
 
   const totalRatings = Number(agg?.totalRatings || 0);
   const averageRating =
@@ -90,7 +90,7 @@ export async function GET(
       return NextResponse.json({ error: 'Article not found.' }, { status: 404 });
     }
 
-    const { raterKey } = await resolveRater(request);
+    const { raterKey } = await resolveOptionalUser(request);
     const stats = await getStats(id, raterKey);
     return NextResponse.json(stats, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (err) {
@@ -103,8 +103,12 @@ export async function POST(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const ip = extractClientIp(request);
-  if (await isRateLimited(`rating:ip:${ip}`, 30)) {
+  const auth = await requireUser(request);
+  if ('error' in auth) return auth.error;
+  const userId = auth.user.id;
+  const raterKey = `user:${userId}`;
+
+  if (await isRateLimited(`rating:user:${userId}`, 30)) {
     return NextResponse.json({ error: 'Too many requests.' }, { status: 429 });
   }
 
@@ -125,27 +129,29 @@ export async function POST(
     const [exists] = await db
       .select({ id: articles.id })
       .from(articles)
-      .where(and(eq(articles.id, id), eq(articles.status, 'approved')))
+      .where(
+        and(
+          eq(articles.id, id),
+          eq(articles.status, 'approved'),
+          eq(articles.licensingStatus, 'active'),
+          or(isNull(articles.withdrawalEffectiveAt), gt(articles.withdrawalEffectiveAt, new Date())),
+          or(isNull(articles.expiresAt), gt(articles.expiresAt, new Date()))
+        )
+      )
       .limit(1);
 
     if (!exists) {
       return NextResponse.json({ error: 'Article not found.' }, { status: 404 });
     }
 
-    const { raterKey, userId } = await resolveRater(request);
+    const [uRow] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+    const safeUserId = uRow ? userId : null;
 
-    // Ensure user FK exists if rating as a signed-in user whose public.users row wasn't created yet
-    let safeUserId: string | null = null;
-    if (userId) {
-      const [uRow] = await db
-        .select({ id: users.id })
-        .from(users)
-        .where(eq(users.id, userId))
-        .limit(1);
-      safeUserId = uRow ? userId : null;
-    }
-
-    await db
+    const inserted = await db
       .insert(articleRatings)
       .values({
         articleId: id,
@@ -153,13 +159,17 @@ export async function POST(
         userId: safeUserId,
         rating,
       })
-      .onConflictDoUpdate({
+      .onConflictDoNothing({
         target: [articleRatings.articleId, articleRatings.raterKey],
-        set: {
-          rating,
-          updatedAt: new Date(),
-        },
-      });
+      })
+      .returning({ id: articleRatings.id });
+
+    if (inserted.length === 0) {
+      return NextResponse.json(
+        { error: 'You have already rated this article.' },
+        { status: 409 }
+      );
+    }
 
     const stats = await getStats(id, raterKey);
     return NextResponse.json(stats);
