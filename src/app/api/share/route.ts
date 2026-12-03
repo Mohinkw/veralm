@@ -123,10 +123,11 @@ export async function POST(request: NextRequest) {
 
     const slug = `ans-${crypto.randomBytes(5).toString('hex')}`;
     await executeRawSQL(
-      `INSERT INTO shared_answers (slug, query_text, answer_text, citations_json, articles_json, created_by)
-       VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6)`,
+      `INSERT INTO shared_answers (slug, source_query_id, query_text, answer_text, citations_json, articles_json, created_by)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7)`,
       [
         slug,
+        storedQuery.id,
         storedQuery.queryText.slice(0, 2000),
         storedQuery.responseText.slice(0, 30000),
         JSON.stringify(citations),

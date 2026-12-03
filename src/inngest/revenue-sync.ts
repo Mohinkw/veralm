@@ -1,3 +1,4 @@
+import * as Sentry from '@sentry/nextjs';
 import { inngest } from './client';
 import { db } from '@/db/client';
 import {
@@ -26,6 +27,9 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
     concurrency: { limit: 1 },
     retries: 2,
     triggers: [{ cron: '0 5 1 * *' }],
+    onFailure: async ({ error }: { error: unknown }) => {
+      Sentry.captureException(error, { tags: { inngest_function: 'sync-monthly-creator-revenue' } });
+    },
   },
   async ({ step }) => {
     const now = new Date();

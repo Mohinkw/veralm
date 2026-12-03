@@ -82,8 +82,9 @@ export async function POST(request: NextRequest) {
 
       const checkout = await polarRes.json();
       if (!polarRes.ok || !checkout.url) {
+        console.error('[Pro Checkout Polar] Upstream error:', checkout.detail || checkout.error);
         return NextResponse.json(
-          { error: checkout.detail || checkout.error || 'Polar checkout failed.' },
+          { error: 'Unable to start Polar checkout session. Please try again.' },
           { status: 502 }
         );
       }
@@ -126,8 +127,9 @@ export async function POST(request: NextRequest) {
 
       const session = await stripeRes.json();
       if (!stripeRes.ok || !session.url) {
+        console.error('[Pro Checkout Stripe] Upstream error:', session.error?.message);
         return NextResponse.json(
-          { error: session.error?.message || 'Stripe checkout failed.' },
+          { error: 'Unable to start Stripe checkout session. Please try again.' },
           { status: 502 }
         );
       }

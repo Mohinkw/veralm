@@ -1,16 +1,45 @@
 import * as Sentry from '@sentry/nextjs';
 
-Sentry.init({
-  dsn:
-    process.env.NEXT_PUBLIC_SENTRY_DSN ||
-    'https://bbfa801e21f3d320effd42f1c2da1d37@o4512491805409280.ingest.us.sentry.io/4512491913412608',
-  tracesSampleRate: process.env.NODE_ENV === 'development' ? 1.0 : 0.1,
-  // Disable EventTarget.addEventListener wrapping (avoids blaming Sentry chunks for 3rd-party unload listeners)
-  // and omit eager replayIntegration from initial bundle to minimize startup TBT.
-  integrations: (defaults) =>
-    defaults
-      .filter((integration) => integration.name !== 'BrowserApiErrors' && integration.name !== 'Replay')
-      .concat(Sentry.browserApiErrorsIntegration({ eventTarget: false })),
-});
+function scrubSentryEvent<T extends Sentry.Event>(event: T): T {
+  if (event.request?.headers) {
+    const cleanHeaders = { ...event.request.headers };
+    delete cleanHeaders.authorization;
+    delete cleanHeaders.cookie;
+    delete cleanHeaders['x-api-key'];
+    event.request.headers = cleanHeaders;
+  }
+  if (event.user) {
+    event.user = { id: event.user.id };
+  }
+  return event;
+}
+
+function hasClientErrorMonitoringConsent(): boolean {
+  if (typeof document === 'undefined') return false;
+  try {
+    const raw = localStorage.getItem('veralm_consent_v1');
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as { analytics?: boolean };
+    return Boolean(parsed?.analytics);
+  } catch {
+    return false;
+  }
+}
+
+const dsn = process.env.NEXT_PUBLIC_SENTRY_DSN?.trim();
+
+if (dsn && hasClientErrorMonitoringConsent()) {
+  Sentry.init({
+    dsn,
+    beforeSend: scrubSentryEvent,
+    tracesSampleRate: process.env.NODE_ENV === 'development' ? 1.0 : 0.1,
+    // Disable EventTarget.addEventListener wrapping (avoids blaming Sentry chunks for 3rd-party unload listeners)
+    // and omit eager replayIntegration from initial bundle to minimize startup TBT.
+    integrations: (defaults) =>
+      defaults
+        .filter((integration) => integration.name !== 'BrowserApiErrors' && integration.name !== 'Replay')
+        .concat(Sentry.browserApiErrorsIntegration({ eventTarget: false })),
+  });
+}
 
 export const onRouterTransitionStart = Sentry.captureRouterTransitionStart;

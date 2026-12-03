@@ -1,10 +1,30 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { isValidUuid, parseJsonObject, requireUser } from '@/lib/auth/request';
 import { executeRawSQL, withTransaction } from '@/db/client';
+import { isRateLimited } from '@/lib/rate-limit';
+
+function sanitizeStoredResponse(raw: unknown): string | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const safe: Record<string, unknown> = {};
+  if (typeof obj.query_id === 'string') safe.query_id = obj.query_id.slice(0, 80);
+  if (typeof obj.feedback_token === 'string') safe.feedback_token = obj.feedback_token.slice(0, 512);
+  if (typeof obj.answer === 'string') safe.answer = obj.answer.slice(0, 30_000);
+  if (typeof obj.vault_source === 'string') safe.vault_source = obj.vault_source.slice(0, 40);
+  if (typeof obj.latency_ms === 'number' && Number.isFinite(obj.latency_ms)) safe.latency_ms = obj.latency_ms;
+  if (typeof obj.was_cached === 'boolean') safe.was_cached = obj.was_cached;
+  if (Array.isArray(obj.citations)) safe.citations = obj.citations.slice(0, 12);
+  if (Array.isArray(obj.articles_used)) safe.articles_used = obj.articles_used.slice(0, 12);
+  return Object.keys(safe).length > 0 ? JSON.stringify(safe) : null;
+}
 
 export async function GET(request: NextRequest) {
   const auth = await requireUser(request);
   if ('error' in auth) return auth.error;
+
+  if (await isRateLimited(`conv:get:${auth.user.id}`, 60)) {
+    return NextResponse.json({ error: 'Too many requests.' }, { status: 429 });
+  }
 
   try {
     const convRes = await executeRawSQL(
@@ -61,6 +81,10 @@ export async function POST(request: NextRequest) {
   const auth = await requireUser(request);
   if ('error' in auth) return auth.error;
 
+  if (await isRateLimited(`conv:post:${auth.user.id}`, 40)) {
+    return NextResponse.json({ error: 'Too many requests.' }, { status: 429 });
+  }
+
   const parsed = await parseJsonObject(request);
   if ('error' in parsed) return parsed.error;
   const body = parsed.data;
@@ -82,8 +106,7 @@ export async function POST(request: NextRequest) {
       .map((msg) => ({
         role: msg.role === 'assistant' ? 'assistant' : 'user',
         content: typeof msg.content === 'string' ? msg.content.slice(0, 30000) : '',
-        responseJson:
-          msg.response && typeof msg.response === 'object' ? JSON.stringify(msg.response) : null,
+        responseJson: sanitizeStoredResponse(msg.response),
         feedback: msg.feedback === 1 || msg.feedback === -1 ? msg.feedback : null,
       }))
       .filter((m) => m.content.length > 0);
@@ -120,13 +143,16 @@ export async function POST(request: NextRequest) {
           `DELETE FROM conversation_messages WHERE conversation_id = $1 AND user_id = $2`,
           [targetConvId, auth.user.id]
         );
-        for (const m of validMessages) {
-          await client.query(
-            `INSERT INTO conversation_messages (conversation_id, user_id, role, content, response_json, feedback)
-             VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
-            [targetConvId, auth.user.id, m.role, m.content, m.responseJson, m.feedback]
-          );
-        }
+        const roles = validMessages.map((m) => m.role);
+        const contents = validMessages.map((m) => m.content);
+        const responses = validMessages.map((m) => m.responseJson);
+        const feedbacks = validMessages.map((m) => m.feedback);
+        await client.query(
+          `INSERT INTO conversation_messages (conversation_id, user_id, role, content, response_json, feedback)
+           SELECT $1, $2, r, c, resp::jsonb, fb
+           FROM unnest($3::text[], $4::text[], $5::text[], $6::int[]) AS t(r, c, resp, fb)`,
+          [targetConvId, auth.user.id, roles, contents, responses, feedbacks]
+        );
       }
 
       return targetConvId;

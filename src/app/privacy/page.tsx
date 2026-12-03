@@ -16,7 +16,7 @@ const SECTIONS = [
   },
   {
     title: '2. Information We Collect',
-    body: `We collect: (a) Account Data — name, email address, authentication tokens, and role/subscription status; (b) Creator & Payout Data — professional bio, domain categories, submitted articles, tax residency status (W-9/W-8BEN), and payout method identifiers (such as Stripe Connect, Payoneer, Wise, PayPal, bank wire, or wallet addresses); (c) AI Chat & Usage Data — search queries, conversation context, article ratings, page views, and approximate country-level region headers (without storing raw IP addresses for profiling); (d) Technical & Diagnostic Data — browser type, device viewport, and error logs.`,
+    body: `We collect: (a) Account Data — name, email address, authentication tokens, and role/subscription status; (b) Creator & Payout Data — professional bio, domain categories, submitted articles, tax residency status (W-9/W-8BEN), and payout method identifiers (such as Stripe Connect, Payoneer, Wise, PayPal, bank wire, or wallet addresses); (c) AI Chat & Usage Data — search queries, conversation context, article ratings, page views, and approximate country-level region headers; (d) Technical, Security & Legal Audit Data — browser type, device viewport, error logs, and IP addresses logged strictly for rate-limiting, API-key security, audit trails, and creator licensing agreement acceptance.`,
   },
   {
     title: '3. How We Use Your Data & Lawful Bases (EU/UK GDPR)',
@@ -28,7 +28,7 @@ const SECTIONS = [
   },
   {
     title: '5. Service Providers & Sub-Processors',
-    body: `We share data only with vetted infrastructure and service partners bound by Data Processing Agreements (DPAs): Supabase (authentication and PostgreSQL/pgvector hosting), Vercel (edge hosting and compute), Google Gemini API (AI answer synthesis and embeddings), Polar.sh (Merchant of Record and Pro subscription billing), Google Analytics 4 & Google AdSense (traffic analytics and ad delivery for free-tier users; disabled for Pro and Admin accounts), PostHog (product analytics), and Sentry (error monitoring).`,
+    body: `We share data only with vetted infrastructure and service partners bound by Data Processing Agreements (DPAs): Supabase (authentication and PostgreSQL/pgvector hosting), Vercel (edge hosting and compute), Google Gemini API (AI answer synthesis and embeddings), Polar.sh and Stripe (subscription billing, API credit top-ups, and creator payouts), Inngest (background job orchestration), Upstash Redis (distributed rate limiting), Resend (transactional and support email delivery), Google Analytics 4 & Google AdSense (traffic analytics and ad delivery for free-tier users when consented; disabled for Pro and Admin accounts), PostHog (product analytics when consented), and Sentry (error monitoring).`,
   },
   {
     title: '6. Cookies, Analytics & Advertising Choices',

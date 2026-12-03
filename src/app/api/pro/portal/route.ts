@@ -4,10 +4,15 @@ import { requireUser } from '@/lib/auth/request';
 import { db } from '@/db/client';
 import { users } from '@/db/schema';
 import { getSiteUrl } from '@/lib/utils';
+import { isRateLimited } from '@/lib/rate-limit';
 
 export async function POST(request: NextRequest) {
   const auth = await requireUser(request);
   if ('error' in auth) return auth.error;
+
+  if (await isRateLimited(`pro-portal:post:${auth.user.id}`, 10)) {
+    return NextResponse.json({ error: 'Too many requests.' }, { status: 429 });
+  }
 
   try {
     const [account] = await db
@@ -44,8 +49,9 @@ export async function POST(request: NextRequest) {
       });
       const portal = (await res.json()) as { url?: string; error?: { message?: string } };
       if (!res.ok || !portal.url) {
+        console.error('[Pro Portal Stripe] Upstream error:', portal.error?.message);
         return NextResponse.json(
-          { error: portal.error?.message || 'Could not open billing portal.' },
+          { error: 'Could not open billing portal.' },
           { status: 502 }
         );
       }

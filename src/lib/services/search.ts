@@ -211,7 +211,7 @@ export async function searchKnowledgeBase(
           LEFT JOIN categories c ON a.category_id = c.id
           WHERE a.status = 'approved'
             AND a.licensing_status = 'active'
-            AND a.freshness_status NOT IN ('outdated', 'superseded')
+            AND a.freshness_status NOT IN ('outdated', 'superseded', 'flagged')
             AND (a.withdrawal_effective_at IS NULL OR a.withdrawal_effective_at > NOW())
             AND (a.expires_at IS NULL OR a.expires_at > NOW())
             AND (cp.is_active IS NULL OR cp.is_active = true)
@@ -278,7 +278,7 @@ export async function searchKnowledgeBase(
         LEFT JOIN categories c ON a.category_id = c.id
         WHERE a.status = 'approved'
           AND a.licensing_status = 'active'
-          AND a.freshness_status NOT IN ('outdated', 'superseded')
+          AND a.freshness_status NOT IN ('outdated', 'superseded', 'flagged')
           AND (a.withdrawal_effective_at IS NULL OR a.withdrawal_effective_at > NOW())
           AND (a.expires_at IS NULL OR a.expires_at > NOW())
           AND (cp.is_active IS NULL OR cp.is_active = true)
@@ -403,7 +403,7 @@ export async function lookupQueryCache(
          WHERE a.id = ANY($1::uuid[])
            AND a.status = 'approved'
            AND a.licensing_status = 'active'
-           AND a.freshness_status NOT IN ('outdated', 'superseded')
+           AND a.freshness_status NOT IN ('outdated', 'superseded', 'flagged')
            AND (a.withdrawal_effective_at IS NULL OR a.withdrawal_effective_at > NOW())
            AND (a.expires_at IS NULL OR a.expires_at > NOW())
            AND (cp.is_active IS NULL OR cp.is_active = true)`,

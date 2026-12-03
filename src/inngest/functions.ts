@@ -1,3 +1,4 @@
+import * as Sentry from "@sentry/nextjs";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { inngest } from "./client";
 import { db } from "@/db/client";
@@ -6,7 +7,14 @@ import { deleteArticleEmbeddings, processArticleEmbeddings } from "@/lib/ai";
 import { auditArticleSubmission } from "@/lib/ai-detector";
 
 export const verifyArticle = inngest.createFunction(
-  { id: "verify-article", triggers: [{ event: "article/submitted" }] },
+  {
+    id: "verify-article",
+    retries: 2,
+    triggers: [{ event: "article/submitted" }],
+    onFailure: async ({ error }: { error: unknown }) => {
+      Sentry.captureException(error, { tags: { inngest_function: "verify-article" } });
+    },
+  },
   async ({ event, step }: any) => {
     const article = await step.run("fetch-article", async () => {
       const [result] = await db
@@ -98,7 +106,14 @@ export const verifyArticle = inngest.createFunction(
 );
 
 export const processEmbedding = inngest.createFunction(
-  { id: "process-embedding", triggers: [{ event: "article/approved" }] },
+  {
+    id: "process-embedding",
+    retries: 2,
+    triggers: [{ event: "article/approved" }],
+    onFailure: async ({ error }: { error: unknown }) => {
+      Sentry.captureException(error, { tags: { inngest_function: "process-embedding" } });
+    },
+  },
   async ({ event, step }: any) => {
     const { articleId } = event.data ?? {};
     if (!articleId) return { status: "skipped", reason: "missing_article_id" };

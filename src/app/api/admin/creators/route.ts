@@ -11,6 +11,12 @@ export async function GET(request: NextRequest) {
     const auth = await requireAdmin(request);
     if (auth.error) return auth.error;
 
+    const pageParam = Number.parseInt(request.nextUrl.searchParams.get('page') || '1', 10);
+    const limitParam = Number.parseInt(request.nextUrl.searchParams.get('limit') || '100', 10);
+    const page = Number.isFinite(pageParam) && pageParam > 0 ? pageParam : 1;
+    const limit = Number.isFinite(limitParam) ? Math.min(Math.max(limitParam, 1), 200) : 100;
+    const offset = (page - 1) * limit;
+
     const rows = await db
       .select({
         id: creatorProfiles.id,
@@ -33,10 +39,11 @@ export async function GET(request: NextRequest) {
       .from(creatorProfiles)
       .innerJoin(users, eq(creatorProfiles.userId, users.id))
       .orderBy(desc(creatorProfiles.createdAt))
-      .limit(200);
+      .limit(limit)
+      .offset(offset);
 
     return NextResponse.json(
-      { creators: rows },
+      { creators: rows, page, limit },
       { headers: { 'Cache-Control': 'private, no-store' } }
     );
   } catch (err) {

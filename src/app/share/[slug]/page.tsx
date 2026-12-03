@@ -99,6 +99,8 @@ export default async function SharedAnswerPage({ params }: Props) {
       };
     });
 
+  const allReferencedWithdrawn = referencedIds.length > 0 && activeArticleRows.length === 0;
+
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col overflow-x-hidden">
       <Navbar />
@@ -114,7 +116,13 @@ export default async function SharedAnswerPage({ params }: Props) {
           </h1>
 
           <div className="p-6 sm:p-8 rounded-2xl border border-border bg-card shadow-sm">
-            <MarkdownRenderer content={row.answer_text} citations={citations} />
+            {allReferencedWithdrawn ? (
+              <p className="text-sm text-muted-foreground">
+                This shared answer is no longer available because the cited Knowledge Vault source(s) were withdrawn by their creator.
+              </p>
+            ) : (
+              <MarkdownRenderer content={row.answer_text} citations={citations} />
+            )}
           </div>
 
           {articles.length > 0 && (

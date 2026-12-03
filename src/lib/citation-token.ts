@@ -3,13 +3,10 @@ import crypto from 'crypto';
 const EPHEMERAL_FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
 
 function getSigningSecret(): string {
-  const secret =
-    process.env.CITATION_SECRET?.trim() ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
-    process.env.SUPABASE_JWT_SECRET?.trim();
+  const secret = process.env.CITATION_SECRET?.trim();
   if (secret) return secret;
   if (process.env.NODE_ENV === 'production') {
-    throw new Error('[CitationToken] CITATION_SECRET (or SUPABASE_SERVICE_ROLE_KEY) must be configured in production.');
+    throw new Error('[CitationToken] CITATION_SECRET must be configured in production.');
   }
   return EPHEMERAL_FALLBACK_SECRET;
 }
@@ -65,7 +62,7 @@ export function isExternalSearchEngineReferer(referer?: string | null): boolean 
 /**
  * Verifies that a citation token is authentic, unexpired, and matches the requested article slug/id.
  */
-export function verifyCitationToken(token?: string, slugOrId?: string): boolean {
+export function verifyCitationToken(token?: string, slugOrId?: string, sessionId?: string): boolean {
   if (!token || !slugOrId) return false;
 
   try {
@@ -74,6 +71,7 @@ export function verifyCitationToken(token?: string, slugOrId?: string): boolean 
     const { s, sid, t, h } = parsed ?? {};
     if (typeof s !== 'string' || typeof t !== 'number' || typeof h !== 'string') return false;
     if (!Number.isFinite(t)) return false;
+    if (sessionId && sid && sid !== 'anon' && sid !== sessionId) return false;
 
     const now = Date.now();
     const MAX_AGE = 24 * 60 * 60 * 1000;

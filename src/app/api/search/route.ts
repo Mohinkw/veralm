@@ -169,10 +169,10 @@ export async function POST(request: NextRequest) {
       const cached = await lookupQueryCache(cleanQuery, categorySlug, deepMode, regionHint);
       if (cached) {
         const latencyMs = Date.now() - startTime;
-        const citations = cached.vaultRows.map((r, i) => mapCitation(r, i, sessionId));
-        const articlesUsed = cached.vaultRows.map((r) => mapArticle(r, sessionId));
+        const citations = cached.vaultRows.map((r, i) => mapCitation(r, i, effectiveSessionId));
+        const articlesUsed = cached.vaultRows.map((r) => mapArticle(r, effectiveSessionId));
         const queryId = await recordSearchAttribution({
-          sessionId,
+          sessionId: effectiveSessionId,
           userId,
           cleanQuery,
           answer: cached.answer,
@@ -183,7 +183,7 @@ export async function POST(request: NextRequest) {
           vaultResults: cached.vaultRows,
         });
 
-        const feedbackToken = queryId ? createFeedbackToken(queryId, sessionId) : undefined;
+        const feedbackToken = queryId ? createFeedbackToken(queryId, effectiveSessionId) : undefined;
 
         if (wantStream) {
           const streamBody = new ReadableStream({
@@ -219,6 +219,7 @@ export async function POST(request: NextRequest) {
               'Content-Type': 'text/event-stream; charset=utf-8',
               'Cache-Control': 'no-cache, no-transform',
               Connection: 'keep-alive',
+              ...(apiKeyAuth ? apiKeyAuth.headers : {}),
             },
           });
         }
@@ -232,7 +233,7 @@ export async function POST(request: NextRequest) {
           was_cached: true,
           vault_source: cached.vaultSource,
         };
-        return NextResponse.json(cachedPayload);
+        return NextResponse.json(cachedPayload, apiKeyAuth ? { headers: apiKeyAuth.headers } : undefined);
       }
     }
 
@@ -298,8 +299,8 @@ export async function POST(request: NextRequest) {
             const filtered = filterAndRenumberCitedSources(finalAnswer, vaultResults);
             finalAnswer = filtered.answer;
             const citedRows = streamTruncated ? [] : filtered.rows;
-            const citations = citedRows.map((r, i) => mapCitation(r, i, sessionId));
-            const articlesUsed = citedRows.map((r) => mapArticle(r, sessionId));
+            const citations = citedRows.map((r, i) => mapCitation(r, i, effectiveSessionId));
+            const articlesUsed = citedRows.map((r) => mapArticle(r, effectiveSessionId));
 
             controller.enqueue(
               encodeSseEvent('sources', {
@@ -313,7 +314,7 @@ export async function POST(request: NextRequest) {
             const queryId = streamTruncated
               ? undefined
               : await recordSearchAttribution({
-                  sessionId,
+                  sessionId: effectiveSessionId,
                   userId,
                   cleanQuery,
                   answer: finalAnswer,
@@ -333,7 +334,7 @@ export async function POST(request: NextRequest) {
               }, regionHint);
             }
 
-            const feedbackToken = queryId ? createFeedbackToken(queryId, sessionId) : undefined;
+            const feedbackToken = queryId ? createFeedbackToken(queryId, effectiveSessionId) : undefined;
             controller.enqueue(
               encodeSseEvent('done', {
                 query_id: queryId,
@@ -364,6 +365,7 @@ export async function POST(request: NextRequest) {
           'Content-Type': 'text/event-stream; charset=utf-8',
           'Cache-Control': 'no-cache, no-transform',
           Connection: 'keep-alive',
+          ...(apiKeyAuth ? apiKeyAuth.headers : {}),
         },
       });
     }
@@ -395,7 +397,7 @@ export async function POST(request: NextRequest) {
 
     const latencyMs = Date.now() - startTime;
     const queryId = await recordSearchAttribution({
-      sessionId,
+      sessionId: effectiveSessionId,
       userId,
       cleanQuery,
       answer,
@@ -415,7 +417,7 @@ export async function POST(request: NextRequest) {
       }, regionHint);
     }
 
-    const feedbackToken = queryId ? createFeedbackToken(queryId, sessionId) : undefined;
+    const feedbackToken = queryId ? createFeedbackToken(queryId, effectiveSessionId) : undefined;
     const payload: SearchApiResponse = {
       ...(queryId ? { query_id: queryId, feedback_token: feedbackToken } : {}),
       answer,

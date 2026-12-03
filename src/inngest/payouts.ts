@@ -1,3 +1,4 @@
+import * as Sentry from '@sentry/nextjs';
 import { inngest } from './client';
 import { executeCreatorPayouts } from '@/lib/revenue/payouts';
 
@@ -6,7 +7,15 @@ import { executeCreatorPayouts } from '@/lib/revenue/payouts';
  * running one hour after syncMonthlyCreatorRevenue.
  */
 export const processMonthlyCreatorPayouts = inngest.createFunction(
-  { id: 'process-monthly-creator-payouts', triggers: [{ cron: '0 6 1 * *' }] },
+  {
+    id: 'process-monthly-creator-payouts',
+    concurrency: { limit: 1 },
+    retries: 2,
+    triggers: [{ cron: '0 6 1 * *' }],
+    onFailure: async ({ error }: { error: unknown }) => {
+      Sentry.captureException(error, { tags: { inngest_function: 'process-monthly-creator-payouts' } });
+    },
+  },
   async ({ step }) => {
     const summary = await step.run('execute-confirmed-payouts', async () => {
       return await executeCreatorPayouts();

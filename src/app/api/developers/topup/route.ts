@@ -76,13 +76,8 @@ export async function POST(request: NextRequest) {
       }
 
       if (!polarRes.ok || !checkout.url) {
-        const msg =
-          typeof checkout.detail === 'string'
-            ? checkout.detail
-            : typeof checkout.error === 'string'
-              ? checkout.error
-              : 'Polar top-up checkout failed.';
-        return NextResponse.json({ error: msg }, { status: 502 });
+        console.error('[Developer Topup Polar] Upstream error:', checkout.detail || checkout.error);
+        return NextResponse.json({ error: 'Unable to start Polar top-up checkout. Please try again.' }, { status: 502 });
       }
 
       return NextResponse.json({ url: checkout.url, amountCents, provider: 'polar' });
@@ -136,8 +131,9 @@ export async function POST(request: NextRequest) {
 
     const session = await res.json();
     if (!res.ok || !session.url) {
+      console.error('[Developer Topup Stripe] Upstream error:', session.error?.message);
       return NextResponse.json(
-        { error: session.error?.message || 'Could not create top-up checkout session.' },
+        { error: 'Could not create top-up checkout session. Please try again.' },
         { status: 502 }
       );
     }

@@ -14,19 +14,17 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from playwright.sync_api import Browser, BrowserContext, Page, sync_playwright
 
 BASE_URL = os.environ.get("VERALM_TEST_URL", "http://127.0.0.1:3005")
-REPO_ROOT = Path("/home/mohin/VeraLM")
-SCREENSHOT_DIR = Path(
-    "/home/mohin/.gemini/antigravity/brain/e73bf309-08f6-4e49-82ef-eec4dab7928f/scratch/audit_screenshots_fixed"
-)
-REPORT_PATH = Path(
-    "/home/mohin/.gemini/antigravity/brain/e73bf309-08f6-4e49-82ef-eec4dab7928f/scratch/playwright_audit_results.json"
-)
+REPO_ROOT = Path(__file__).resolve().parents[2]
+_AUDIT_TMP = Path(tempfile.gettempdir()) / "veralm_audit"
+SCREENSHOT_DIR = Path(os.environ.get("VERALM_AUDIT_SCREENSHOTS", str(_AUDIT_TMP / "screenshots")))
+REPORT_PATH = Path(os.environ.get("VERALM_AUDIT_REPORT", str(_AUDIT_TMP / "playwright_audit_results.json")))
 CHROME_PATH = "/usr/bin/google-chrome"
 
 VIEWPORTS_14: List[Tuple[str, int, int]] = [

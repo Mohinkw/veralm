@@ -261,7 +261,14 @@ export function filterAndRenumberCitedSources<T>(
     return { answer: answer.replace(/\[(\d{1,2})\]/g, '').replace(/[ \t]{2,}/g, ' ').trim(), rows: [] };
   }
   const citedSet = extractCitedIndices(answer, rows.length);
-  if (citedSet.size === 0 || INSUFFICIENT_SOURCES_RE.test(answer)) {
+  // Only strip all citations as a pure refusal if no substantive non-refusal sentence cites a source
+  const hasSubstantiveCitedSentence =
+    citedSet.size > 0 &&
+    answer
+      .split(/(?<=[.!?])\s+|\n+/)
+      .some((sentence) => /\[(\d{1,2})\]/.test(sentence) && !INSUFFICIENT_SOURCES_RE.test(sentence));
+
+  if (citedSet.size === 0 || (INSUFFICIENT_SOURCES_RE.test(answer) && !hasSubstantiveCitedSentence)) {
     const cleaned = answer.replace(/\[(\d{1,2})\]/g, '').replace(/[ \t]{2,}/g, ' ').trim();
     return { answer: cleaned, rows: [] };
   }

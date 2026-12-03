@@ -36,9 +36,11 @@ export async function GET(request: NextRequest) {
   const auth = await requireUser(request);
   if ('error' in auth) return auth.error;
 
-  try {
-    await touchUserLastSignIn(auth.user.id, auth.user.email);
+  if (await isRateLimited(`dev-keys:get:${auth.user.id}`, 60)) {
+    return NextResponse.json({ error: 'Too many requests.' }, { status: 429 });
+  }
 
+  try {
     const [[accountRow], keys, transactions] = await Promise.all([
       db
         .select({
