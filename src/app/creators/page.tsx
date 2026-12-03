@@ -8,6 +8,7 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PasswordInput } from '@/components/ui/password-input';
 import { Navbar } from '@/components/navbar';
+import { OAuthButtons } from '@/components/oauth-buttons';
 import { useAccount } from '@/lib/account-context';
 import { supabase } from '@/lib/supabase';
 
@@ -56,17 +57,6 @@ export default function CreatorLandingPage() {
     } finally {
       setIsLoading(false);
     }
-  };
-
-  const handleGoogleSignUp = async () => {
-    setError(null);
-    const { error: oauthError } = await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: {
-        redirectTo: `${window.location.origin}/auth/callback?next=/creators/dashboard`,
-      },
-    });
-    if (oauthError) setError(oauthError.message);
   };
 
   return (
@@ -362,14 +352,11 @@ export default function CreatorLandingPage() {
                 </div>
               </div>
 
-              <Button
-                type="button"
-                variant="outline"
-                className="w-full"
-                onClick={handleGoogleSignUp}
-              >
-                Continue with Google
-              </Button>
+              <OAuthButtons
+                nextPath="/creators/dashboard"
+                disabled={isLoading}
+                onError={setError}
+              />
 
               <div className="mt-6 pt-5 border-t border-border text-center text-sm text-muted-foreground">
                 Already signed up?{' '}
