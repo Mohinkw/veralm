@@ -1140,6 +1140,20 @@ export default function AIChatPage() {
 
                               {/* Action Bar */}
                               <div className="flex items-center gap-1.5 mt-3 flex-wrap">
+                                {msg.response && (
+                                  <span
+                                    className={cn(
+                                      'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border mr-1',
+                                      (msg.response.citations?.length ?? 0) > 0
+                                        ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20'
+                                        : 'bg-muted/60 text-muted-foreground border-border'
+                                    )}
+                                  >
+                                    {(msg.response.citations?.length ?? 0) > 0
+                                      ? `Vault-Cited (${msg.response.citations.length})`
+                                      : 'General AI Answer'}
+                                  </span>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => copyText(msg.content, msg.id)}

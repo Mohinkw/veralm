@@ -90,3 +90,10 @@ test('015_security_and_billing_hardening.sql satisfies RLS, privilege lockdown, 
   assert.match(sqlText, /identity_verified\s*,[\s\S]*FALSE/i);
   assert.match(sqlText, /ALTER COLUMN license_type SET DEFAULT 'non_exclusive_ai_search'/i);
 });
+
+test('filterAndRenumberCitedSources preserves general-knowledge fallback answers cleanly with empty citations', () => {
+  const offTopicRows = [{ id: 'unrelated-bd-article' }, { id: 'another-article' }];
+  const fallback = filterAndRenumberCitedSources('The capital of Bangladesh is Dhaka.', offTopicRows);
+  assert.equal(fallback.answer, 'The capital of Bangladesh is Dhaka.');
+  assert.equal(fallback.rows.length, 0);
+});
