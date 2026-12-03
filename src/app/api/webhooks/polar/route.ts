@@ -68,6 +68,7 @@ async function setProTierTx(
   let existing:
     | {
         id: string;
+        isActive: boolean;
         lastBillingEventAt: Date | null;
         billingProvider: string | null;
         providerSubscriptionId: string | null;
@@ -78,6 +79,7 @@ async function setProTierTx(
     [existing] = await tx
       .select({
         id: users.id,
+        isActive: users.isActive,
         lastBillingEventAt: users.lastBillingEventAt,
         billingProvider: users.billingProvider,
         providerSubscriptionId: users.providerSubscriptionId,
@@ -92,6 +94,7 @@ async function setProTierTx(
     [existing] = await tx
       .select({
         id: users.id,
+        isActive: users.isActive,
         lastBillingEventAt: users.lastBillingEventAt,
         billingProvider: users.billingProvider,
         providerSubscriptionId: users.providerSubscriptionId,
@@ -114,6 +117,10 @@ async function setProTierTx(
         })
         .onConflictDoNothing();
     }
+    return;
+  }
+
+  if (!existing.isActive && opts.tier === 'pro') {
     return;
   }
 

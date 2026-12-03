@@ -135,7 +135,10 @@ export function calculateRevenueDistribution(
     };
   });
 
-  const weightVector = postWeights.map((p) => p.totalGrossWeight);
+  const weightVector =
+    totalCitationWeight > 0
+      ? postWeights.map((p) => Math.max(0, p.post.contributionWeightSum ?? p.post.queryContributions ?? 0))
+      : postWeights.map((p) => p.totalGrossWeight);
   const costAllocMicros = allocateMicroByWeights(serverCostMicro, weightVector);
   const feeAllocMicros = allocateMicroByWeights(targetPlatformFeeMicro, weightVector);
   const netAllocMicros = allocateMicroByWeights(targetCreatorPoolMicro, weightVector);

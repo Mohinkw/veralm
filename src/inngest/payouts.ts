@@ -17,6 +17,13 @@ export const processMonthlyCreatorPayouts = inngest.createFunction(
     },
   },
   async ({ step }) => {
+    if (process.env.ENABLE_AUTO_PAYOUTS !== 'true') {
+      return {
+        status: 'skipped',
+        reason: 'Automatic payouts require ENABLE_AUTO_PAYOUTS=true; use Superadmin Finance Distribute after period review.',
+      };
+    }
+
     const summary = await step.run('execute-confirmed-payouts', async () => {
       return await executeCreatorPayouts();
     });

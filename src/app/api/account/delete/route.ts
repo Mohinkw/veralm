@@ -31,6 +31,38 @@ export async function POST(request: NextRequest) {
     const userId = auth.user.id;
     const anonymizedEmail = `deleted-${userId.slice(0, 8)}@deleted.veralm.local`;
 
+    // Cancel any active Stripe/Polar Pro subscription before anonymizing account
+    const [billingAccount] = await db
+      .select({
+        billingProvider: users.billingProvider,
+        providerSubscriptionId: users.providerSubscriptionId,
+      })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+
+    if (billingAccount?.providerSubscriptionId) {
+      if (billingAccount.billingProvider === 'stripe' && process.env.STRIPE_SECRET_KEY) {
+        await fetch(
+          `https://api.stripe.com/v1/subscriptions/${encodeURIComponent(billingAccount.providerSubscriptionId)}`,
+          {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${process.env.STRIPE_SECRET_KEY}` },
+          }
+        ).catch((err) => console.warn('[Account Delete] Stripe cancel warning:', err));
+      } else if (billingAccount.billingProvider === 'polar' && process.env.POLAR_ACCESS_TOKEN) {
+        const polarBase =
+          process.env.POLAR_SERVER === 'sandbox' ? 'https://sandbox-api.polar.sh' : 'https://api.polar.sh';
+        await fetch(
+          `${polarBase}/v1/subscriptions/${encodeURIComponent(billingAccount.providerSubscriptionId)}`,
+          {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${process.env.POLAR_ACCESS_TOKEN}` },
+          }
+        ).catch((err) => console.warn('[Account Delete] Polar cancel warning:', err));
+      }
+    }
+
     await db.transaction(async (tx) => {
       await tx.delete(conversations).where(eq(conversations.userId, userId));
       await tx.delete(apiKeys).where(eq(apiKeys.userId, userId));
@@ -68,6 +100,8 @@ export async function POST(request: NextRequest) {
           email: anonymizedEmail,
           isActive: false,
           subscriptionTier: 'free',
+          subscriptionStatus: 'canceled',
+          providerSubscriptionId: null,
           proExpiresAt: null,
           updatedAt: new Date(),
         })

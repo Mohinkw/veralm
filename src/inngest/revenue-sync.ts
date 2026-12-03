@@ -46,6 +46,7 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
           status: platformRevenue.status,
           subscriptionRevenue: platformRevenue.subscriptionRevenue,
           enterpriseRevenue: platformRevenue.enterpriseRevenue,
+          infrastructureCost: platformRevenue.infrastructureCost,
         })
         .from(platformRevenue)
         .where(eq(platformRevenue.revenuePeriod, revenuePeriod))
@@ -63,14 +64,30 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
         })
       : [];
 
+    const periodTopupUsd = await step.run('aggregate-api-topup-revenue', async () => {
+      const res = await db.execute(sql`
+        SELECT COALESCE(SUM(amount_cents), 0)::bigint AS total_cents
+        FROM api_credit_transactions
+        WHERE tx_type = 'topup'
+          AND to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM') = ${revenuePeriod}
+      `);
+      const cents = Number((res.rows?.[0] as { total_cents?: string | number } | undefined)?.total_cents ?? 0);
+      return Math.max(0, cents / 100);
+    });
+
     const subscriptionRevenueUsd = Math.max(0, Number(existingPeriod?.subscriptionRevenue ?? 0) || 0);
-    const apiRevenueUsd = Math.max(0, Number(existingPeriod?.enterpriseRevenue ?? 0) || 0);
+    const existingApiUsd = Math.max(0, Number(existingPeriod?.enterpriseRevenue ?? 0) || 0);
+    const apiRevenueUsd = existingApiUsd > 0 ? existingApiUsd : periodTopupUsd;
 
     if (ga4Rows.length === 0 && subscriptionRevenueUsd <= 0 && apiRevenueUsd <= 0) {
       return { status: 'skipped', revenuePeriod, reason: 'No ad, subscription, or API revenue for period' };
     }
 
-    const monthlyServerCost = Number(process.env.MONTHLY_SERVER_COST_USD || '45');
+    const existingInfra = Number(existingPeriod?.infrastructureCost ?? 0);
+    const monthlyServerCost =
+      Number.isFinite(existingInfra) && existingInfra > 0
+        ? existingInfra
+        : Number(process.env.MONTHLY_SERVER_COST_USD || '45');
 
     const distribution = await step.run('compute-and-persist-revenue', async () => {
       return await db.transaction(async (tx) => {
@@ -167,20 +184,18 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
             infrastructureCost: result.totalServerCost.toFixed(4),
             creatorPool: result.totalCreatorPool.toFixed(4),
             creatorPoolPct: result.creatorPoolPct.toFixed(2),
-            status: 'closed',
-            closedAt: new Date(),
+            status: 'open',
           })
           .onConflictDoUpdate({
             target: platformRevenue.revenuePeriod,
             where: sql`${platformRevenue.status} NOT IN ('closed', 'audited')`,
             set: {
+              enterpriseRevenue: apiRevenueUsd.toFixed(4),
               adRevenue: result.totalGrossAdRevenue.toFixed(4),
               grossRevenue: combinedGrossRevenue.toFixed(4),
               infrastructureCost: result.totalServerCost.toFixed(4),
               creatorPool: result.totalCreatorPool.toFixed(4),
               creatorPoolPct: result.creatorPoolPct.toFixed(2),
-              status: 'closed',
-              closedAt: new Date(),
               updatedAt: new Date(),
             },
           })

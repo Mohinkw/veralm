@@ -28,7 +28,7 @@ async function handle(request: NextRequest, { params }: Context) {
   const { data: article, error } = await db
     .from('articles')
     .select(
-      'id, creator_id, title, content, status, licensing_status, withdrawal_effective_at, freshness_status, freshness_checked_at, freshness_notes, total_earnings_attributed, total_query_contributions, word_count, submitted_at, revision_instructions, rejection_reason, composite_quality_score, originality_score, ai_probability_score, version_number'
+      'id, creator_id, title, content, status, licensing_status, approved_at, withdrawal_effective_at, freshness_status, freshness_checked_at, freshness_notes, total_earnings_attributed, total_query_contributions, word_count, submitted_at, revision_instructions, rejection_reason, composite_quality_score, originality_score, ai_probability_score, version_number'
     )
     .eq('id', id)
     .eq('creator_id', creatorId)
@@ -41,6 +41,21 @@ async function handle(request: NextRequest, { params }: Context) {
     if (article.status !== 'draft' && article.status !== 'rejected' && article.status !== 'requires_revision') {
       return NextResponse.json(
         { error: 'Approved or published articles must use the withdrawal workflow.' },
+        { status: 409 }
+      );
+    }
+    const usageCheck = await executeRawSQL(
+      `SELECT 1 FROM article_usage_events WHERE article_id = $1 LIMIT 1`,
+      [id]
+    ).catch(() => null);
+    if (
+      article.approved_at ||
+      Number(article.version_number ?? 1) > 1 ||
+      Number(article.total_query_contributions ?? 0) > 0 ||
+      (usageCheck?.rows?.length ?? 0) > 0
+    ) {
+      return NextResponse.json(
+        { error: 'Articles with prior approval or attribution history cannot be hard-deleted; use withdrawal instead.' },
         { status: 409 }
       );
     }

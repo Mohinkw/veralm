@@ -79,6 +79,7 @@ async function updateUserSubscriptionTx(
   let existing:
     | {
         id: string;
+        isActive: boolean;
         lastBillingEventAt: Date | null;
         billingProvider: string | null;
         providerSubscriptionId: string | null;
@@ -89,6 +90,7 @@ async function updateUserSubscriptionTx(
     [existing] = await tx
       .select({
         id: users.id,
+        isActive: users.isActive,
         lastBillingEventAt: users.lastBillingEventAt,
         billingProvider: users.billingProvider,
         providerSubscriptionId: users.providerSubscriptionId,
@@ -108,6 +110,7 @@ async function updateUserSubscriptionTx(
       [existing] = await tx
         .select({
           id: users.id,
+          isActive: users.isActive,
           lastBillingEventAt: users.lastBillingEventAt,
           billingProvider: users.billingProvider,
           providerSubscriptionId: users.providerSubscriptionId,
@@ -131,6 +134,10 @@ async function updateUserSubscriptionTx(
         })
         .onConflictDoNothing();
     }
+    return;
+  }
+
+  if (!existing.isActive && opts.tier === 'pro') {
     return;
   }
 

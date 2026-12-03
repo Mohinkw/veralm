@@ -7,11 +7,14 @@ import { auditLog, creatorProfiles } from '@/db/schema';
 import { isRateLimited } from '@/lib/rate-limit';
 
 function getTaxEncryptionKey(): Buffer {
-  const seed =
-    process.env.TAX_ENCRYPTION_KEY?.trim() ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
-    'dev-tax-fallback-key';
-  return crypto.createHash('sha256').update(seed).digest();
+  const configured = process.env.TAX_ENCRYPTION_KEY?.trim();
+  if (configured) {
+    return crypto.createHash('sha256').update(configured).digest();
+  }
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('[TaxInfo] TAX_ENCRYPTION_KEY must be configured in production.');
+  }
+  return crypto.createHash('sha256').update('dev-tax-fallback-key').digest();
 }
 
 function encryptTaxValue(plain: string): string {

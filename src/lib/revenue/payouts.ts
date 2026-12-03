@@ -277,6 +277,7 @@ export async function executeCreatorPayouts(options?: {
         continue;
       }
 
+      let transferCreatedId: string | null = null;
       try {
         // Collision-free SHA-256 idempotency key covering the entire sorted earning ID list
         const idHash = crypto
@@ -284,14 +285,26 @@ export async function executeCreatorPayouts(options?: {
           .update([...earningIds].sort().join(','))
           .digest('hex')
           .slice(0, 32);
+        const idempotencyKey = `veralm_payout_${idHash}`;
+
+        // Persist durable payout attempt reference BEFORE calling Stripe
+        await db
+          .update(creatorEarnings)
+          .set({
+            payoutReference: idempotencyKey,
+            notes: `Initiating Stripe Connect transfer (${idempotencyKey})`,
+            updatedAt: new Date(),
+          })
+          .where(inArray(creatorEarnings.id, earningIds));
 
         const transferId = await createStripeConnectTransfer({
           amountUsd,
           destinationAccountId: destination,
           revenuePeriod: latestPeriod,
-          idempotencyKey: `veralm_payout_${idHash}`,
+          idempotencyKey,
           creatorId,
         });
+        transferCreatedId = transferId;
 
         const now = new Date();
         await db.transaction(async (tx) => {
@@ -359,16 +372,30 @@ export async function executeCreatorPayouts(options?: {
         }
       } catch (transferErr) {
         const msg = transferErr instanceof Error ? transferErr.message : 'Transfer error';
-        // Restore each row's exact prior status instead of promoting below_threshold to confirmed
-        for (const r of creatorRows) {
+        if (transferCreatedId) {
+          // Stripe transfer already succeeded; keep rows locked in pending_payout with transfer ID for reconciliation
           await db
             .update(creatorEarnings)
             .set({
-              status: r.status,
-              notes: `Transfer retry needed: ${msg.slice(0, 200)}`,
+              status: 'pending_payout',
+              stripeTransferId: transferCreatedId,
+              payoutReference: transferCreatedId,
+              notes: `Transfer created (${transferCreatedId}); DB reconciliation pending: ${msg.slice(0, 160)}`,
               updatedAt: new Date(),
             })
-            .where(eq(creatorEarnings.id, r.earningId));
+            .where(inArray(creatorEarnings.id, earningIds));
+        } else {
+          // Transfer never completed; restore each row's exact prior status
+          for (const r of creatorRows) {
+            await db
+              .update(creatorEarnings)
+              .set({
+                status: r.status,
+                notes: `Transfer retry needed: ${msg.slice(0, 200)}`,
+                updatedAt: new Date(),
+              })
+              .where(eq(creatorEarnings.id, r.earningId));
+          }
         }
 
         skippedCount += creatorRows.length;
@@ -396,7 +423,8 @@ export async function executeCreatorPayouts(options?: {
         payoutMethodSnapshot: defaultMethod
           ? {
               methodType,
-              accountIdentifier: masked,
+              accountIdentifier: defaultMethod.accountIdentifier,
+              maskedAccountIdentifier: masked,
               currency: defaultMethod.currency,
             }
           : null,

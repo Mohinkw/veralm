@@ -270,6 +270,7 @@ export async function POST(request: NextRequest) {
       })
       .onConflictDoUpdate({
         target: platformRevenue.revenuePeriod,
+        where: sql`${platformRevenue.status} NOT IN ('closed', 'audited')`,
         set: {
           subscriptionRevenue: subscriptionRevenue.toFixed(4),
           adRevenue: adRevenue.toFixed(4),

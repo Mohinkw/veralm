@@ -309,8 +309,8 @@ export const searchQueries = pgTable('search_queries', {
 export const articleUsageEvents = pgTable('article_usage_events', {
   id: uuid('id').primaryKey().defaultRandom(),
   queryId: uuid('query_id').notNull().references(() => searchQueries.id, { onDelete: 'cascade' }),
-  articleId: uuid('article_id').notNull().references(() => articles.id, { onDelete: 'cascade' }),
-  creatorId: uuid('creator_id').notNull().references(() => creatorProfiles.id, { onDelete: 'cascade' }),
+  articleId: uuid('article_id').notNull().references(() => articles.id, { onDelete: 'restrict' }),
+  creatorId: uuid('creator_id').notNull().references(() => creatorProfiles.id, { onDelete: 'restrict' }),
   retrievalRank: integer('retrieval_rank').notNull(),
   cosineSimilarity: decimal('cosine_similarity', { precision: 6, scale: 4 }),
   bm25Score: decimal('bm25_score', { precision: 10, scale: 4 }),
@@ -355,7 +355,7 @@ export const platformRevenue = pgTable('platform_revenue', {
 // Creator Earnings
 export const creatorEarnings = pgTable('creator_earnings', {
   id: uuid('id').primaryKey().defaultRandom(),
-  creatorId: uuid('creator_id').notNull().references(() => creatorProfiles.id),
+  creatorId: uuid('creator_id').notNull().references(() => creatorProfiles.id, { onDelete: 'restrict' }),
   revenuePeriod: text('revenue_period').notNull(),
   platformRevenueId: uuid('platform_revenue_id').references(() => platformRevenue.id, { onDelete: 'set null' }),
   totalQueryContributions: integer('total_query_contributions').default(0).notNull(),
