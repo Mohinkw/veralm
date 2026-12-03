@@ -10,7 +10,7 @@ export default function robots(): MetadataRoute.Robots {
       // Allowed to index public pages and the 50% public article previews on /articles/
       // so VeraLM articles can appear in Google, ChatGPT Search, and Perplexity citations.
       {
-        userAgent: ['*', 'OAI-SearchBot', 'ChatGPT-User', 'PerplexityBot'],
+        userAgent: ['*', 'OAI-SearchBot', 'ChatGPT-User', 'PerplexityBot', 'Claude-SearchBot', 'Claude-User'],
         allow: [
           '/',
           '/about',
@@ -41,7 +41,6 @@ export default function robots(): MetadataRoute.Robots {
         userAgent: [
           'GPTBot',
           'ClaudeBot',
-          'anthropic-ai',
           'Google-Extended',
           'cohere-ai',
           'Applebot-Extended',
