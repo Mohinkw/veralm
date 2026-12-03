@@ -217,33 +217,69 @@ export default function AIChatPage() {
           role="menu"
           className="absolute left-0 bottom-full mb-2 w-60 rounded-xl border border-border bg-popover text-popover-foreground shadow-xl p-1.5 z-50 space-y-0.5"
         >
-          <button
-            type="button"
-            disabled
-            className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs text-muted-foreground/70 cursor-not-allowed"
-          >
-            <span className="inline-flex items-center gap-2">
-              <ImageIcon className="h-3.5 w-3.5" />
-              <span>Attach photos</span>
-            </span>
-            <span className="text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
-              Soon
-            </span>
-          </button>
+          {user.isPro ? (
+            <>
+              <button
+                type="button"
+                disabled
+                className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs text-muted-foreground/70 cursor-not-allowed"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <ImageIcon className="h-3.5 w-3.5" />
+                  <span>Attach photos</span>
+                </span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+                  Soon
+                </span>
+              </button>
 
-          <button
-            type="button"
-            disabled
-            className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs text-muted-foreground/70 cursor-not-allowed"
-          >
-            <span className="inline-flex items-center gap-2">
-              <Paperclip className="h-3.5 w-3.5" />
-              <span>Attach files</span>
-            </span>
-            <span className="text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
-              Soon
-            </span>
-          </button>
+              <button
+                type="button"
+                disabled
+                className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs text-muted-foreground/70 cursor-not-allowed"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Paperclip className="h-3.5 w-3.5" />
+                  <span>Attach files</span>
+                </span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+                  Soon
+                </span>
+              </button>
+            </>
+          ) : (
+            <>
+              <Link
+                href="/pro"
+                onClick={() => setPlusMenuOpen(false)}
+                className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <ImageIcon className="h-3.5 w-3.5" />
+                  <span>Attach photos</span>
+                </span>
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                  <Crown className="h-2.5 w-2.5" />
+                  Pro
+                </span>
+              </Link>
+
+              <Link
+                href="/pro"
+                onClick={() => setPlusMenuOpen(false)}
+                className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Paperclip className="h-3.5 w-3.5" />
+                  <span>Attach files</span>
+                </span>
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                  <Crown className="h-2.5 w-2.5" />
+                  Pro
+                </span>
+              </Link>
+            </>
+          )}
 
           <div className="my-1 border-t border-border/60" />
 
