@@ -38,6 +38,9 @@ import {
   Share2,
   Layers,
   Check,
+  Image as ImageIcon,
+  Paperclip,
+  X,
 } from 'lucide-react';
 import { cn, formatRelativeTime } from '@/lib/utils';
 import { ThemeToggle } from '@/components/theme-toggle';
@@ -132,6 +135,8 @@ export default function AIChatPage() {
   const [loading, setLoading] = useState(false);
   const [streamStatus, setStreamStatus] = useState('');
   const [deepMode, setDeepMode] = useState(false);
+  const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+  const plusMenuRef = useRef<HTMLDivElement>(null);
   const [sharedMap, setSharedMap] = useState<Record<string, string>>({});
   const [listening, setListening] = useState(false);
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
@@ -178,6 +183,95 @@ export default function AIChatPage() {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const messagesRef = useRef<Message[]>([]);
   messagesRef.current = messages;
+
+  useEffect(() => {
+    if (!plusMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (plusMenuRef.current && !plusMenuRef.current.contains(e.target as Node)) {
+        setPlusMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [plusMenuOpen]);
+
+  const renderPlusMenu = () => (
+    <div className="relative shrink-0" ref={plusMenuRef}>
+      <button
+        type="button"
+        onClick={() => setPlusMenuOpen((v) => !v)}
+        aria-label="Prompt tools and attachments"
+        aria-expanded={plusMenuOpen}
+        className={cn(
+          'h-9 w-9 rounded-xl flex items-center justify-center transition-colors',
+          plusMenuOpen || deepMode
+            ? 'bg-primary/10 text-primary'
+            : 'text-muted-foreground hover:text-foreground hover:bg-accent'
+        )}
+      >
+        <Plus className="h-4 w-4" />
+      </button>
+
+      {plusMenuOpen && (
+        <div
+          role="menu"
+          className="absolute left-0 bottom-full mb-2 w-60 rounded-xl border border-border bg-popover text-popover-foreground shadow-xl p-1.5 z-50 space-y-0.5"
+        >
+          <button
+            type="button"
+            disabled
+            className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs text-muted-foreground/70 cursor-not-allowed"
+          >
+            <span className="inline-flex items-center gap-2">
+              <ImageIcon className="h-3.5 w-3.5" />
+              <span>Attach photos</span>
+            </span>
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+              Soon
+            </span>
+          </button>
+
+          <button
+            type="button"
+            disabled
+            className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs text-muted-foreground/70 cursor-not-allowed"
+          >
+            <span className="inline-flex items-center gap-2">
+              <Paperclip className="h-3.5 w-3.5" />
+              <span>Attach files</span>
+            </span>
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+              Soon
+            </span>
+          </button>
+
+          <div className="my-1 border-t border-border/60" />
+
+          <button
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={deepMode}
+            onClick={() => {
+              setDeepMode((v) => !v);
+              setPlusMenuOpen(false);
+            }}
+            className={cn(
+              'w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-colors',
+              deepMode
+                ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                : 'text-foreground hover:bg-accent'
+            )}
+          >
+            <span className="inline-flex items-center gap-2">
+              <Layers className="h-3.5 w-3.5" />
+              <span>Deep Research</span>
+            </span>
+            {deepMode && <Check className="h-3.5 w-3.5" />}
+          </button>
+        </div>
+      )}
+    </div>
+  );
 
   // Load local convs + sync server conversations when signed in
   useEffect(() => {
@@ -961,33 +1055,50 @@ export default function AIChatPage() {
           <div className="flex-1 flex flex-col items-center justify-center px-4 pb-12 pt-20 overflow-y-auto">
             <div className="w-full max-w-2xl text-center space-y-6">
               <div className="space-y-2">
-                <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl mb-2">
-                  <VeraLMLogo className="h-12 w-12 rounded-2xl" size={48} />
+                <div className="inline-flex items-center justify-center gap-3">
+                  <VeraLMLogo className="h-11 w-11 rounded-2xl" size={44} />
+                  <h1 className="text-3xl sm:text-4xl font-bold tracking-tight">
+                    VeraLM
+                  </h1>
                 </div>
-                <h1 className="text-3xl sm:text-4xl font-bold tracking-tight">
-                  VeraLM AI Model
-                </h1>
-                <p className="text-sm text-muted-foreground max-w-md mx-auto">
-                  Grounded in expert-written Knowledge Vault articles with inline source citations and fair creator royalties.
+                <p className="text-xs sm:text-sm text-muted-foreground max-w-md mx-auto">
+                  Based on human-written content only, with verified sources and zero hallucination.
                 </p>
               </div>
 
-              {/* Directly inlined Prompt Input Box (Fixes textarea unmounting bug) */}
+              {/* Directly inlined Prompt Input Box */}
               <form
                 onSubmit={handleSubmit}
                 className="w-full rounded-2xl border border-border bg-card p-3 shadow-md focus-within:ring-2 focus-within:ring-primary/40 focus-within:border-primary transition-all text-left"
               >
+                {deepMode && (
+                  <div className="mb-2 flex items-center">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-600/30">
+                      <Layers className="h-3 w-3" />
+                      Deep Research
+                      <button
+                        type="button"
+                        onClick={() => setDeepMode(false)}
+                        aria-label="Disable Deep Research"
+                        className="hover:opacity-75"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  </div>
+                )}
                 <div className="flex items-end gap-2">
+                  {renderPlusMenu()}
                   <textarea
                     ref={textareaRef}
                     value={input}
                     onChange={handleTextareaChange}
                     onKeyDown={handleKeyDown}
                     rows={1}
-                    aria-label="Prompt VeraLM AI Model"
+                    aria-label="Prompt VeraLM"
                     placeholder="Ask VeraLM anything…"
                     disabled={loading}
-                    className="flex-1 resize-none bg-transparent text-sm text-foreground placeholder:text-muted-foreground outline-none leading-relaxed max-h-[200px] overflow-y-auto disabled:opacity-50 py-1"
+                    className="flex-1 resize-none bg-transparent text-sm text-foreground placeholder:text-muted-foreground outline-none leading-relaxed max-h-[200px] overflow-y-auto disabled:opacity-50 py-1.5"
                   />
                   <div className="flex items-center gap-1 shrink-0">
                     <button
@@ -1019,56 +1130,6 @@ export default function AIChatPage() {
                   </div>
                 </div>
               </form>
-
-              {/* Prompt Focus & Deep Synthesis Controls */}
-              <div className="flex flex-wrap items-center justify-center gap-1.5">
-                {focusPills.map((pill) => {
-                  const active = activeCategory === pill.slug;
-                  return (
-                    <button
-                      key={pill.label}
-                      type="button"
-                      onClick={() => setActiveCategory(pill.slug)}
-                      className={cn(
-                        'px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors',
-                        active
-                          ? 'bg-primary text-primary-foreground border-primary'
-                          : 'bg-card border-border text-muted-foreground hover:text-foreground'
-                      )}
-                    >
-                      {pill.label}
-                    </button>
-                  );
-                })}
-                <button
-                  type="button"
-                  onClick={() => setDeepMode((v) => !v)}
-                  aria-pressed={deepMode}
-                  className={cn(
-                    'inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors',
-                    deepMode
-                        ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-600/40'
-                        : 'bg-card border-border text-muted-foreground hover:text-foreground'
-                  )}
-                >
-                  <Layers className="h-3 w-3" />
-                  Deep Synthesis
-                </button>
-              </div>
-
-              {/* Prompt Suggestion Chips */}
-              <div className="flex flex-wrap gap-2 justify-center pt-2">
-                {SUGGESTIONS.map(({ icon: Icon, label, query }) => (
-                  <button
-                    key={label}
-                    onClick={() => ask(query)}
-                    className="flex items-center gap-2 px-3.5 py-2 rounded-xl border border-border bg-card hover:bg-accent hover:border-primary/40 text-xs font-medium text-muted-foreground hover:text-foreground transition-all"
-                  >
-                    <Icon className="h-3.5 w-3.5 text-primary" />
-                    <span>{label}</span>
-                  </button>
-                ))}
-              </div>
 
               {/* Crawlable Platform Overview & Internal Links for SEO */}
               <section
@@ -1124,11 +1185,7 @@ export default function AIChatPage() {
                 </nav>
               </section>
 
-              <div className="pt-4 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                <span>Free AI Chatbot</span>
-                <span aria-hidden="true">•</span>
-                <span>Real Human Knowledge</span>
-                <span aria-hidden="true">•</span>
+              <div className="pt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                 <Link href="/creators" className="text-primary hover:underline whitespace-nowrap">
                   Earn Royalties as Creator →
                 </Link>
@@ -1378,6 +1435,7 @@ export default function AIChatPage() {
                   className="rounded-2xl border border-border bg-card p-3 shadow-md focus-within:ring-2 focus-within:ring-primary/40 focus-within:border-primary transition-all text-left"
                 >
                   <div className="flex items-end gap-2">
+                    {renderPlusMenu()}
                     <textarea
                       ref={textareaRef}
                       value={input}
@@ -1387,7 +1445,7 @@ export default function AIChatPage() {
                       aria-label="Ask VeraLM anything"
                       placeholder="Ask VeraLM anything…"
                       disabled={loading}
-                      className="flex-1 resize-none bg-transparent text-sm text-foreground placeholder:text-muted-foreground outline-none leading-relaxed max-h-[200px] overflow-y-auto disabled:opacity-50 py-1"
+                      className="flex-1 resize-none bg-transparent text-sm text-foreground placeholder:text-muted-foreground outline-none leading-relaxed max-h-[200px] overflow-y-auto disabled:opacity-50 py-1.5"
                     />
                     <div className="flex items-center gap-1 shrink-0">
                       <button
@@ -1440,7 +1498,7 @@ export default function AIChatPage() {
                       )}
                     >
                       <Layers className="h-3 w-3" />
-                      Deep Synthesis {deepMode ? 'On' : 'Off'}
+                      Deep Research {deepMode ? 'On' : 'Off'}
                     </button>
                   </div>
                   <span>
