@@ -1131,33 +1131,11 @@ export default function AIChatPage() {
                 </div>
               </form>
 
-              {/* Crawlable Platform Overview & Internal Links for SEO */}
-              <section
-                aria-label="About VeraLM Knowledge Vault"
-                className="pt-8 mt-4 border-t border-border/50 text-left space-y-4"
+              {/* Compact Internal Links for Navigation & SEO */}
+              <nav
+                aria-label="Explore VeraLM"
+                className="pt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs font-medium text-muted-foreground"
               >
-                <div className="grid sm:grid-cols-2 gap-4 text-xs text-muted-foreground leading-relaxed">
-                  <div className="space-y-1.5">
-                    <h2 className="text-xs font-semibold uppercase tracking-wider text-foreground">
-                      Verified Human Knowledge Vault
-                    </h2>
-                    <p>
-                      VeraLM combines hybrid vector and full-text retrieval over expert-reviewed articles with real-time AI synthesis. Every Knowledge Vault answer links directly to the cited source passage so readers can verify claims in context.
-                    </p>
-                  </div>
-                  <div className="space-y-1.5">
-                    <h2 className="text-xs font-semibold uppercase tracking-wider text-foreground">
-                      Built for Creators &amp; Developers
-                    </h2>
-                    <p>
-                      Human authors retain 100% copyright ownership and earn up to 90% of net platform royalties from verified citations. Developers can also integrate grounded retrieval via our REST Grounding API and Model Context Protocol (MCP) server.
-                    </p>
-                  </div>
-                </div>
-                <nav
-                  aria-label="Explore VeraLM"
-                  className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 pt-1 text-xs font-medium text-muted-foreground"
-                >
                   <Link href="/categories" className="hover:text-primary transition-colors">
                     Browse Categories
                   </Link>
@@ -1182,8 +1160,7 @@ export default function AIChatPage() {
                   <Link href="/about" className="hover:text-primary transition-colors">
                     About VeraLM
                   </Link>
-                </nav>
-              </section>
+              </nav>
 
               <div className="pt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                 <Link href="/creators" className="text-primary hover:underline whitespace-nowrap">
