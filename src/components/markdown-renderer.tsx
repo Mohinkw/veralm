@@ -246,7 +246,7 @@ export function MarkdownRenderer({
             );
           },
           a: ({ href, children }) => {
-            const isRelative = href?.startsWith('/') || href?.startsWith('#');
+            const isRelative = (href?.startsWith('/') && !href.startsWith('//')) || href?.startsWith('#');
             const safeHref = isRelative ? href : sanitizeHttpUrl(href);
             if (!safeHref) {
               return <span className="text-foreground underline decoration-dotted">{children}</span>;

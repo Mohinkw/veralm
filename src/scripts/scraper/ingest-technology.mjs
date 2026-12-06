@@ -396,12 +396,14 @@ async function main() {
           `INSERT INTO articles (
             creator_id, category_id, title, slug, content, content_format, excerpt,
             word_count, tags, references_json, source_links,
-            status, licensing_status, license_type, submitted_at, approved_at,
+            status, licensing_status, license_type, provenance_role, original_publisher, original_url,
+            submitted_at, approved_at,
             composite_quality_score, originality_score, ai_probability_score, freshness_status
           ) VALUES (
             $1, $2, $3, $4, $5, 'markdown', $6,
             $7, $8, $9, $10,
-            'approved', 'active', $11, $12, $12,
+            'approved', 'active', $11, 'licensed_curator', $16, $17,
+            $12, $12,
             $13, $14, $15, 'current'
           ) RETURNING id`,
           [
@@ -420,6 +422,8 @@ async function main() {
             metrics.compositeScore,
             metrics.originalityScore,
             metrics.aiProbScore,
+            source.publisher,
+            source.canonicalUrl,
           ]
         );
 

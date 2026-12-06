@@ -210,6 +210,33 @@ export async function POST(request: NextRequest) {
         return { chargebackLocked: true as const };
       }
 
+      const disputeRows = await tx
+        .select({
+          txType: apiCreditTransactions.txType,
+          providerRefundId: apiCreditTransactions.providerRefundId,
+        })
+        .from(apiCreditTransactions)
+        .where(
+          and(
+            eq(apiCreditTransactions.userId, auth.user.id),
+            sql`${apiCreditTransactions.txType} IN ('dispute', 'adjustment')`
+          )
+        );
+      const wonIds = new Set(
+        disputeRows
+          .filter((r) => r.txType === 'adjustment' && r.providerRefundId?.startsWith('dp_won:'))
+          .map((r) => r.providerRefundId!.slice('dp_won:'.length))
+      );
+      const hasOpenDispute = disputeRows.some(
+        (r) =>
+          r.txType === 'dispute' &&
+          (!r.providerRefundId?.startsWith('dp:') ||
+            !wonIds.has(r.providerRefundId.slice('dp:'.length)))
+      );
+      if (hasOpenDispute) {
+        return { chargebackLocked: true as const };
+      }
+
       const existing = await tx
         .select({ id: apiKeys.id })
         .from(apiKeys)
@@ -414,13 +441,36 @@ export async function DELETE(request: NextRequest) {
   }
 
   try {
-    const deleted = await db
-      .delete(apiKeys)
-      .where(and(eq(apiKeys.id, id), eq(apiKeys.userId, auth.user.id)))
-      .returning({ id: apiKeys.id });
+    const delResult = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${auth.user.id}))`);
 
-    if (deleted.length === 0) {
+      const [existingKey] = await tx
+        .select({ id: apiKeys.id, disabledReason: apiKeys.disabledReason })
+        .from(apiKeys)
+        .where(and(eq(apiKeys.id, id), eq(apiKeys.userId, auth.user.id)))
+        .limit(1);
+
+      if (!existingKey) return { notFound: true as const };
+
+      if (
+        existingKey.disabledReason &&
+        existingKey.disabledReason !== 'manual' &&
+        existingKey.disabledReason !== 'inactive_account_30d'
+      ) {
+        return {
+          forbidden: `This key is locked (${existingKey.disabledReason}) and cannot be deleted by the user.`,
+        };
+      }
+
+      await tx.delete(apiKeys).where(and(eq(apiKeys.id, id), eq(apiKeys.userId, auth.user.id)));
+      return { revoked: true as const };
+    });
+
+    if ('notFound' in delResult) {
       return NextResponse.json({ error: 'API key not found.' }, { status: 404 });
+    }
+    if ('forbidden' in delResult) {
+      return NextResponse.json({ error: delResult.forbidden }, { status: 403 });
     }
 
     return NextResponse.json({ revoked: true, id });

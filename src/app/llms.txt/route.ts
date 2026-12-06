@@ -49,7 +49,7 @@ export async function GET() {
       `- [Model Context Protocol (MCP) Server](${baseUrl}/api/mcp): Remote JSON-RPC 2.0 MCP endpoint (initialize, tools/list, tools/call)`,
       `- [Developer Portal & API Keys](${baseUrl}/developers): Mint API keys, manage scopes/IP allowlists, and fund Pay-As-You-Go credits`,
       `- [Knowledge Vault Categories](${baseUrl}/categories): Browse verified expert publications by domain`,
-      `- [AI Licensing & Attribution Policy](${baseUrl}/licensing): Machine-readable AI training and attribution licensing terms`,
+      `- [AI Licensing & Attribution Policy](${baseUrl}/licensing): Machine-readable AI retrieval, grounding, and attribution licensing terms`,
       `- [Robots Policy](${baseUrl}/robots.txt): Crawler directives and agent access rules`,
       '',
       '## Knowledge Categories',

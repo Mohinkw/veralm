@@ -182,7 +182,7 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
         });
         const combinedGrossRevenue = result.totalGrossAdRevenue + result.totalSubscriptionApiRevenue;
 
-        const closedAt = new Date();
+        const now = new Date();
         const [revRow] = await tx
           .insert(platformRevenue)
           .values({
@@ -194,8 +194,7 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
             infrastructureCost: infraCost.toFixed(4),
             creatorPool: result.totalCreatorPool.toFixed(4),
             creatorPoolPct: result.creatorPoolPct.toFixed(2),
-            status: 'closed',
-            closedAt,
+            status: 'calculating',
           })
           .onConflictDoUpdate({
             target: platformRevenue.revenuePeriod,
@@ -207,9 +206,8 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
               infrastructureCost: infraCost.toFixed(4),
               creatorPool: result.totalCreatorPool.toFixed(4),
               creatorPoolPct: result.creatorPoolPct.toFixed(2),
-              status: 'closed',
-              closedAt,
-              updatedAt: closedAt,
+              status: 'calculating',
+              updatedAt: now,
             },
           })
           .returning({ id: platformRevenue.id });
@@ -251,12 +249,38 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
             });
         }
 
+        // Reset period attributed_revenue so re-runs are 100% idempotent
+        await tx
+          .update(articleUsageEvents)
+          .set({ attributedRevenue: '0.0000' })
+          .where(eq(articleUsageEvents.revenuePeriod, revenuePeriod));
+
         for (const p of result.posts) {
           if (p.creatorNetEarnings <= 0) continue;
+
+          const [anchorEvent] = await tx
+            .select({ id: articleUsageEvents.id })
+            .from(articleUsageEvents)
+            .where(
+              and(
+                eq(articleUsageEvents.articleId, p.articleId),
+                eq(articleUsageEvents.revenuePeriod, revenuePeriod),
+                eq(articleUsageEvents.wasCited, true)
+              )
+            )
+            .limit(1);
+
+          if (anchorEvent) {
+            await tx
+              .update(articleUsageEvents)
+              .set({ attributedRevenue: p.creatorNetEarnings.toFixed(4) })
+              .where(eq(articleUsageEvents.id, anchorEvent.id));
+          }
+
           await tx
             .update(articles)
             .set({
-              totalEarningsAttributed: sql`${articles.totalEarningsAttributed} + ${p.creatorNetEarnings.toFixed(4)}::numeric`,
+              totalEarningsAttributed: sql`COALESCE((SELECT SUM(attributed_revenue) FROM article_usage_events WHERE article_id = ${p.articleId}), 0)`,
             })
             .where(eq(articles.id, p.articleId));
         }

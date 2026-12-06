@@ -49,8 +49,22 @@ export const monitorArticleFreshness = inngest.createFunction(
   },
   async ({ step }) => {
     await step.run('refresh-freshness-rpc', async () => {
-      const { error } = await createServerClient().rpc('refresh_article_freshness');
+      const sb = createServerClient();
+      const { error } = await sb.rpc('refresh_article_freshness');
       if (error) throw new Error(error.message);
+
+      const { data: outdatedArticles } = await sb
+        .from('articles')
+        .select('id')
+        .eq('freshness_status', 'outdated')
+        .limit(500);
+
+      if (outdatedArticles && outdatedArticles.length > 0) {
+        const { invalidateQueryCacheForArticle } = await import('@/lib/ai');
+        await Promise.allSettled(
+          outdatedArticles.map((a) => invalidateQueryCacheForArticle(a.id))
+        );
+      }
     });
   },
 );

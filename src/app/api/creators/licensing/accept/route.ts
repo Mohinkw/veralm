@@ -26,6 +26,7 @@ export async function GET(request: NextRequest) {
         .select('id')
         .eq('creator_id', profile.id)
         .eq('is_current', true)
+        .is('revoked_at', null)
         .eq('agreement_version', CREATOR_LICENSING_AGREEMENT_VERSION)
         .maybeSingle();
       accepted = Boolean(agreement?.id);

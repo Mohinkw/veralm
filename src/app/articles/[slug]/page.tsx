@@ -676,7 +676,7 @@ export default async function ArticlePreviewPage({ params, searchParams }: Props
                   </div>
                   <div className="flex items-start gap-2">
                     <CheckCircle2 className="h-4 w-4 text-primary shrink-0 mt-0.5" />
-                    <span>Cryptographically signed training citations.</span>
+                    <span>Cryptographically signed retrieval citations.</span>
                   </div>
                 </div>
               </div>

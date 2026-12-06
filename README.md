@@ -54,7 +54,7 @@ cp .env.example .env.local
 ```
 
 ### 4. Run database migrations
-Execute all numbered SQL migrations in `/supabase/migrations/` in strict ascending order (`001` through `019`) on your Supabase PostgreSQL instance:
+Execute all numbered SQL migrations in `/supabase/migrations/` in strict ascending order (`001` through `020`) on your Supabase PostgreSQL instance:
 ```bash
 for f in supabase/migrations/[0-9]*.sql; do
   echo "Applying $f"

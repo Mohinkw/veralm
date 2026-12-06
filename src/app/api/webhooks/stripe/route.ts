@@ -41,6 +41,7 @@ async function fetchSubscriptionPeriodEnd(subscriptionId: string): Promise<Date 
   try {
     const res = await fetch(`https://api.stripe.com/v1/subscriptions/${encodeURIComponent(subscriptionId)}`, {
       headers: { Authorization: `Bearer ${stripeKey}` },
+      signal: AbortSignal.timeout(8_000),
     });
     if (!res.ok) return null;
     const sub = (await res.json()) as StripeObject;

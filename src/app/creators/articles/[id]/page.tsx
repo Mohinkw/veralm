@@ -7,6 +7,7 @@ import { supabase } from '@/lib/supabase';
 import { useAccount } from '@/lib/account-context';
 import { Button } from '@/components/ui/button';
 import { CreatorHeader } from '@/components/creator-header';
+import { LicensingAgreementGate } from '@/components/licensing-agreement-gate';
 import { formatCurrency } from '@/lib/utils';
 
 type Article = {
@@ -198,6 +199,7 @@ export default function CreatorArticleDetailPage({ params }: { params: Promise<{
         <Link href="/creators/articles" className="inline-block text-sm text-primary hover:underline">
           &larr; Your articles
         </Link>
+        <LicensingAgreementGate />
         {loading && <p className="text-sm text-muted-foreground">Loading article…</p>}
         {justSubmitted && article && !notice && (
           <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-700 dark:text-emerald-300">

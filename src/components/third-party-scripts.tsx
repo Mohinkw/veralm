@@ -98,8 +98,8 @@ export function DeferredAnalytics({
 }) {
   const ready = useDeferredThirdPartyReady(3800);
   const consented = useAnalyticsConsent();
-  const { user } = useAccount();
-  const allowTracking = ready && consented && !user.isPro && !user.isAdmin;
+  const { user, isLoading } = useAccount();
+  const allowTracking = ready && consented && !isLoading && !user.isPro && !user.isAdmin;
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
