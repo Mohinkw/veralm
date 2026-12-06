@@ -62,6 +62,7 @@ async function updateUserSubscriptionTx(
     tier: 'pro' | 'free';
     proExpiresAt: Date | null;
     eventTime: Date;
+    allowProviderSwitch?: boolean;
   }
 ) {
   const now = new Date();
@@ -145,8 +146,8 @@ async function updateUserSubscriptionTx(
     return;
   }
 
-  // Prevent stale Stripe downgrades from wiping an active subscription on another provider/subscription
-  if (opts.tier === 'free') {
+  // Prevent stale Stripe events from wiping or hijacking an active subscription on another provider/subscription
+  if (!opts.allowProviderSwitch) {
     if (existing.billingProvider && existing.billingProvider !== 'stripe') {
       return;
     }
@@ -201,6 +202,31 @@ export async function POST(request: NextRequest) {
       preFetchedExpiresAt = subId ? await fetchSubscriptionPeriodEnd(subId) : null;
     }
 
+    let resolvedDisputeCustomerId: string | null = null;
+    let resolvedDisputeInvoiceId: string | null = null;
+    if (event.type === 'charge.dispute.created' && !asString(obj.customer)) {
+      const disputeChargeId = asString(obj.charge);
+      const secretKey = process.env.STRIPE_SECRET_KEY;
+      if (disputeChargeId && secretKey) {
+        try {
+          const chargeRes = await fetch(
+            `https://api.stripe.com/v1/charges/${encodeURIComponent(disputeChargeId)}`,
+            {
+              headers: { Authorization: `Bearer ${secretKey}` },
+              signal: AbortSignal.timeout(8_000),
+            }
+          );
+          if (chargeRes.ok) {
+            const chargeJson = (await chargeRes.json()) as StripeObject;
+            resolvedDisputeCustomerId = asString(chargeJson.customer);
+            resolvedDisputeInvoiceId = asString(chargeJson.invoice);
+          }
+        } catch (err) {
+          console.warn('[Stripe Webhook] Failed to fetch dispute charge details:', err);
+        }
+      }
+    }
+
     const outcome = await db.transaction(async (tx) => {
       const [claimed] = await tx
         .insert(processedWebhookEvents)
@@ -229,15 +255,14 @@ export async function POST(request: NextRequest) {
           const customerId = asString(obj.customer);
 
           if (metadata.type === 'api_credit_topup') {
-            const currency = (asString(obj.currency) || 'usd').toLowerCase();
-            const settledCents = asNumber(obj.amount_total);
-            const fallbackCents = Number(metadata.amountCents || 0);
-            const amountCents = settledCents !== null ? settledCents : fallbackCents;
+            const currency = asString(obj.currency)?.toLowerCase() ?? null;
+            const amountCents = asNumber(obj.amount_total);
 
             if (
               currency === 'usd' &&
               userId &&
               isValidUuid(userId) &&
+              amountCents !== null &&
               Number.isFinite(amountCents) &&
               amountCents > 0
             ) {
@@ -252,14 +277,32 @@ export async function POST(request: NextRequest) {
 
               if (existingTx.length === 0) {
                 const floored = Math.floor(amountCents);
+                const customerDetailsEmail =
+                  obj.customer_details && typeof obj.customer_details === 'object'
+                    ? asString((obj.customer_details as StripeObject).email)
+                    : null;
+                const fallbackEmail =
+                  asString(obj.customer_email) || customerDetailsEmail || `${userId}@veralm.user`;
+
                 const [updatedUser] = await tx
-                  .update(users)
-                  .set({
-                    apiCreditBalanceCents: sql`${users.apiCreditBalanceCents} + ${floored}`,
+                  .insert(users)
+                  .values({
+                    id: userId,
+                    email: fallbackEmail,
+                    role: 'creator',
+                    isActive: true,
+                    apiCreditBalanceCents: floored,
                     ...(customerId ? { stripeCustomerId: customerId } : {}),
                     updatedAt: new Date(),
                   })
-                  .where(eq(users.id, userId))
+                  .onConflictDoUpdate({
+                    target: users.id,
+                    set: {
+                      apiCreditBalanceCents: sql`${users.apiCreditBalanceCents} + ${floored}`,
+                      ...(customerId ? { stripeCustomerId: customerId } : {}),
+                      updatedAt: new Date(),
+                    },
+                  })
                   .returning({ balance: users.apiCreditBalanceCents });
 
                 if (updatedUser) {
@@ -300,6 +343,7 @@ export async function POST(request: NextRequest) {
             tier: 'pro',
             proExpiresAt: expiresAt,
             eventTime,
+            allowProviderSwitch: true,
           });
           break;
         }
@@ -360,10 +404,15 @@ export async function POST(request: NextRequest) {
 
         case 'charge.refunded':
         case 'charge.dispute.created': {
-          const customerId = asString(obj.customer);
-          const chargeId = asString(obj.id) || asString(obj.charge);
+          const customerId = asString(obj.customer) || resolvedDisputeCustomerId;
+          const chargeId =
+            event.type === 'charge.dispute.created'
+              ? asString(obj.charge) || asString(obj.id)
+              : asString(obj.id) || asString(obj.charge);
+          const disputeId = event.type === 'charge.dispute.created' ? asString(obj.id) : null;
           const paymentIntentId = asString(obj.payment_intent);
-          const invoiceId = asString(obj.invoice);
+          const invoiceId = asString(obj.invoice) || resolvedDisputeInvoiceId;
+          const subscriptionId = asString(obj.subscription);
           const totalRefundedOrDisputed = Math.floor(
             asNumber(obj.amount_refunded) ?? asNumber(obj.amount) ?? 0
           );
@@ -386,7 +435,11 @@ export async function POST(request: NextRequest) {
 
             if (topupTx) {
               const reversals = await tx
-                .select({ amountCents: apiCreditTransactions.amountCents })
+                .select({
+                  txType: apiCreditTransactions.txType,
+                  amountCents: apiCreditTransactions.amountCents,
+                  providerRefundId: apiCreditTransactions.providerRefundId,
+                })
                 .from(apiCreditTransactions)
                 .where(
                   and(
@@ -394,12 +447,11 @@ export async function POST(request: NextRequest) {
                     sql`${apiCreditTransactions.txType} IN ('refund', 'dispute')`
                   )
                 );
-              const alreadyReversed = reversals.reduce(
+              const alreadyReversedTotal = reversals.reduce(
                 (sum, r) => sum + Math.abs(Number(r.amountCents || 0)),
                 0
               );
-              const targetReverse = Math.min(topupTx.amountCents, totalRefundedOrDisputed);
-              const deltaCents = Math.max(0, targetReverse - alreadyReversed);
+              const remainingReversible = Math.max(0, topupTx.amountCents - alreadyReversedTotal);
 
               const latestRefundId =
                 obj.refunds &&
@@ -409,8 +461,23 @@ export async function POST(request: NextRequest) {
                   : null;
               const providerRefundId =
                 event.type === 'charge.dispute.created'
-                  ? `dp:${chargeId || eventId}`
+                  ? `dp:${disputeId || chargeId || eventId}`
                   : `re:${latestRefundId || `${chargeId || eventId}:${totalRefundedOrDisputed}`}`;
+
+              let deltaCents = 0;
+              if (event.type === 'charge.dispute.created') {
+                const duplicateDispute = reversals.some((r) => r.providerRefundId === providerRefundId);
+                if (!duplicateDispute) {
+                  deltaCents = Math.min(totalRefundedOrDisputed, remainingReversible);
+                }
+              } else {
+                const alreadyRefunded = reversals
+                  .filter((r) => r.txType === 'refund')
+                  .reduce((sum, r) => sum + Math.abs(Number(r.amountCents || 0)), 0);
+                const targetRefund = Math.min(topupTx.amountCents, totalRefundedOrDisputed);
+                const rawDelta = Math.max(0, targetRefund - alreadyRefunded);
+                deltaCents = Math.min(rawDelta, remainingReversible);
+              }
 
               if (deltaCents > 0) {
                 const [existingUser] = await tx
@@ -454,10 +521,22 @@ export async function POST(request: NextRequest) {
             }
           }
 
-          // 2. Reconcile Pro subscription refund/dispute
-          if (customerId && (invoiceId || event.type === 'charge.dispute.created')) {
+          // 2. Reconcile Pro subscription refund/dispute (only full refunds or disputes downgrade)
+          const chargeAmount = asNumber(obj.amount);
+          const amountRefunded = asNumber(obj.amount_refunded);
+          const isFullRefund =
+            obj.refunded === true ||
+            (chargeAmount !== null &&
+              chargeAmount > 0 &&
+              amountRefunded !== null &&
+              amountRefunded >= chargeAmount);
+          if (
+            customerId &&
+            (event.type === 'charge.dispute.created' || (invoiceId && isFullRefund))
+          ) {
             await updateUserSubscriptionTx(tx, {
               customerId,
+              subscriptionId,
               subscriptionStatus: event.type === 'charge.dispute.created' ? 'disputed' : 'refunded',
               tier: 'free',
               proExpiresAt: null,
@@ -470,8 +549,8 @@ export async function POST(request: NextRequest) {
         case 'charge.dispute.closed': {
           const status = asString(obj.status);
           const paymentIntentId = asString(obj.payment_intent);
+          const disputeId = asString(obj.id);
           if (status === 'won' && paymentIntentId) {
-            // Re-enable keys that were suspended solely for this chargeback if dispute was won
             const [topupTx] = await tx
               .select({ userId: apiCreditTransactions.userId })
               .from(apiCreditTransactions)
@@ -483,15 +562,96 @@ export async function POST(request: NextRequest) {
               )
               .limit(1);
             if (topupTx) {
-              await tx
-                .update(apiKeys)
-                .set({ isActive: true, disabledReason: null })
+              const disputeReversalId = disputeId ? `dp:${disputeId}` : null;
+              const wonCreditId = disputeId ? `dp_won:${disputeId}` : `dp_won:${eventId}`;
+
+              const disputeRows = await tx
+                .select({
+                  amountCents: apiCreditTransactions.amountCents,
+                  providerRefundId: apiCreditTransactions.providerRefundId,
+                })
+                .from(apiCreditTransactions)
                 .where(
                   and(
-                    eq(apiKeys.userId, topupTx.userId),
-                    eq(apiKeys.disabledReason, 'chargeback_deficit')
+                    eq(apiCreditTransactions.paymentIntentId, paymentIntentId),
+                    eq(apiCreditTransactions.txType, 'dispute')
                   )
                 );
+
+              const matchedDispute = disputeReversalId
+                ? disputeRows.find((r) => r.providerRefundId === disputeReversalId)
+                : disputeRows[0];
+
+              if (matchedDispute && matchedDispute.amountCents < 0) {
+                const creditCents = Math.abs(matchedDispute.amountCents);
+                const [existingWon] = await tx
+                  .select({ id: apiCreditTransactions.id })
+                  .from(apiCreditTransactions)
+                  .where(eq(apiCreditTransactions.providerRefundId, wonCreditId))
+                  .limit(1);
+
+                if (!existingWon) {
+                  const [updatedUser] = await tx
+                    .update(users)
+                    .set({
+                      apiCreditBalanceCents: sql`${users.apiCreditBalanceCents} + ${creditCents}`,
+                      updatedAt: new Date(),
+                    })
+                    .where(eq(users.id, topupTx.userId))
+                    .returning({ balance: users.apiCreditBalanceCents });
+
+                  if (updatedUser) {
+                    await tx.insert(apiCreditTransactions).values({
+                      userId: topupTx.userId,
+                      amountCents: creditCents,
+                      balanceAfterCents: updatedUser.balance,
+                      txType: 'adjustment',
+                      description: `Stripe dispute won credit (${wonCreditId})`,
+                      paymentIntentId,
+                      provider: 'stripe',
+                      providerRefundId: wonCreditId,
+                      providerEventId: eventId,
+                    });
+                  }
+                }
+              }
+
+              // Only clear chargeback_deficit if no unresolved disputes remain for this user
+              const allUserDisputes = await tx
+                .select({
+                  txType: apiCreditTransactions.txType,
+                  providerRefundId: apiCreditTransactions.providerRefundId,
+                })
+                .from(apiCreditTransactions)
+                .where(
+                  and(
+                    eq(apiCreditTransactions.userId, topupTx.userId),
+                    sql`${apiCreditTransactions.txType} IN ('dispute', 'adjustment')`
+                  )
+                );
+              const wonIds = new Set(
+                allUserDisputes
+                  .filter((r) => r.txType === 'adjustment' && r.providerRefundId?.startsWith('dp_won:'))
+                  .map((r) => r.providerRefundId!.slice('dp_won:'.length))
+              );
+              const hasOpenDispute = allUserDisputes.some(
+                (r) =>
+                  r.txType === 'dispute' &&
+                  (!r.providerRefundId?.startsWith('dp:') ||
+                    !wonIds.has(r.providerRefundId.slice('dp:'.length)))
+              );
+
+              if (!hasOpenDispute) {
+                await tx
+                  .update(apiKeys)
+                  .set({ isActive: true, disabledReason: null })
+                  .where(
+                    and(
+                      eq(apiKeys.userId, topupTx.userId),
+                      eq(apiKeys.disabledReason, 'chargeback_deficit')
+                    )
+                  );
+              }
             }
           }
           break;

@@ -52,6 +52,7 @@ async function setProTierTx(
     tier: 'pro' | 'free';
     proExpiresAt: Date | null;
     eventTime: Date;
+    allowProviderSwitch?: boolean;
   }
 ) {
   const now = new Date();
@@ -128,7 +129,7 @@ async function setProTierTx(
     return;
   }
 
-  if (opts.tier === 'free') {
+  if (!opts.allowProviderSwitch) {
     if (existing.billingProvider && existing.billingProvider !== 'polar') {
       return;
     }
@@ -224,6 +225,7 @@ export async function POST(request: NextRequest) {
                   ? periodEnd
                   : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
               eventTime,
+              allowProviderSwitch: true,
             });
           }
           break;
@@ -309,7 +311,7 @@ export async function POST(request: NextRequest) {
           if (!isPaid || metadata.type !== 'api_credit_topup') break;
 
           const orderId = asString(data.id);
-          const currency = (asString(data.currency) || 'usd').toLowerCase();
+          const currency = asString(data.currency)?.toLowerCase() ?? null;
           // Credit strictly from Polar's settled order amount, never untrusted metadata
           const settledCents = asNumber(data.amount) ?? asNumber(data.subtotal_amount);
 
@@ -331,12 +333,22 @@ export async function POST(request: NextRequest) {
             if (!existingTx) {
               const amountCents = Math.floor(settledCents);
               const [updatedUser] = await tx
-                .update(users)
-                .set({
-                  apiCreditBalanceCents: sql`${users.apiCreditBalanceCents} + ${amountCents}`,
+                .insert(users)
+                .values({
+                  id: userId,
+                  email: email || `${userId}@veralm.user`,
+                  role: 'creator',
+                  isActive: true,
+                  apiCreditBalanceCents: amountCents,
                   updatedAt: new Date(),
                 })
-                .where(eq(users.id, userId))
+                .onConflictDoUpdate({
+                  target: users.id,
+                  set: {
+                    apiCreditBalanceCents: sql`${users.apiCreditBalanceCents} + ${amountCents}`,
+                    updatedAt: new Date(),
+                  },
+                })
                 .returning({ balance: users.apiCreditBalanceCents });
 
               if (updatedUser) {

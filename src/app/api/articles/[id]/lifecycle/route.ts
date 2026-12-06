@@ -45,15 +45,21 @@ async function handle(request: NextRequest, { params }: Context) {
         { status: 409 }
       );
     }
-    const usageCheck = await executeRawSQL(
-      `SELECT 1 FROM article_usage_events WHERE article_id = $1 LIMIT 1`,
-      [id]
-    ).catch(() => null);
+    let usageHasRows = false;
+    try {
+      const usageCheck = await executeRawSQL(
+        `SELECT 1 FROM article_usage_events WHERE article_id = $1 LIMIT 1`,
+        [id]
+      );
+      usageHasRows = (usageCheck?.rows?.length ?? 0) > 0;
+    } catch {
+      return failure();
+    }
     if (
       article.approved_at ||
       Number(article.version_number ?? 1) > 1 ||
       Number(article.total_query_contributions ?? 0) > 0 ||
-      (usageCheck?.rows?.length ?? 0) > 0
+      usageHasRows
     ) {
       return NextResponse.json(
         { error: 'Articles with prior approval or attribution history cannot be hard-deleted; use withdrawal instead.' },
@@ -107,7 +113,24 @@ async function handle(request: NextRequest, { params }: Context) {
         return NextResponse.json({ ok: true, status: 'draft' });
       }
 
-      // publish_draft
+      // publish_draft — enforce signed licensing agreement before publication
+      const { data: agreementRow } = await db
+        .from('licensing_agreements')
+        .select('id')
+        .eq('creator_id', creatorId)
+        .eq('is_current', true)
+        .is('revoked_at', null)
+        .order('agreed_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (!agreementRow?.id) {
+        return NextResponse.json(
+          { error: 'Please accept the Creator Licensing Agreement before publishing articles.' },
+          { status: 403 }
+        );
+      }
+
       const audit = await auditArticleSubmission(nextTitle, nextContent);
       const nextStatus =
         audit.verdict === 'approved'
@@ -125,6 +148,7 @@ async function handle(request: NextRequest, { params }: Context) {
           word_count: wordCount,
           status: nextStatus,
           licensing_status: nextStatus === 'approved' ? 'active' : 'pending',
+          licensing_agreement_id: agreementRow.id,
           approved_at: nextStatus === 'approved' ? new Date().toISOString() : null,
           submitted_at: new Date().toISOString(),
           composite_quality_score: audit.compositeQualityScore.toFixed(2),
@@ -245,12 +269,14 @@ async function handle(request: NextRequest, { params }: Context) {
           console.warn('[Lifecycle Update] Embedding failed, enqueueing retry:', err);
           await inngest.send({ name: 'article/approved', data: { articleId: id } }).catch(() => null);
         });
+        await invalidateQueryCacheForArticle(id).catch(() => null);
       } else {
         await executeRawSQL(
           `UPDATE creator_profiles SET total_articles_approved = GREATEST(0, total_articles_approved - 1) WHERE id = $1`,
           [creatorId]
         ).catch(() => null);
         await deleteArticleEmbeddings(id).catch(() => null);
+        await invalidateQueryCacheForArticle(id).catch(() => null);
       }
 
       return NextResponse.json({ ok: true, status: nextStatus });

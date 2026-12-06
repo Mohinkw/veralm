@@ -181,7 +181,7 @@ export async function generateChatAnswer(
   userPrompt: string,
   temperature = 0.1,
   options?: GenerateChatOptions
-): Promise<{ answer: string; modelUsed: string; source: string }> {
+): Promise<{ answer: string; modelUsed: string; source: string; truncated?: boolean }> {
   const geminiKeys = getGeminiKeys();
   const maxOutputTokens = options?.maxOutputTokens ?? 2000;
   const geminiHistory = toGeminiHistory(options?.history);
@@ -216,8 +216,15 @@ export async function generateChatAnswer(
           const answer = result.response.text();
 
           if (answer && answer.trim()) {
+            const finishReason = result.response.candidates?.[0]?.finishReason;
+            const isMaxTokenCut = finishReason === "MAX_TOKENS";
             currentKeyCursor = (keyIndex + 1) % totalKeys;
-            return { answer: answer.trim(), modelUsed: modelName, source: "gemini" };
+            return {
+              answer: answer.trim(),
+              modelUsed: modelName,
+              source: "gemini",
+              truncated: Boolean(options?.signal?.aborted) || isMaxTokenCut,
+            };
           }
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : String(err);

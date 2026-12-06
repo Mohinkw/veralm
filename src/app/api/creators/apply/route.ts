@@ -70,6 +70,14 @@ export async function POST(request: NextRequest) {
     const cleanIp = ip === 'unknown-ip' ? null : ip;
     const userAgent = (request.headers.get('user-agent') || 'unknown').slice(0, 500);
 
+    const resendKey = process.env.RESEND_API_KEY?.trim();
+    if (!resendKey || resendKey.includes('placeholder')) {
+      return NextResponse.json(
+        { error: 'Email delivery service is temporarily unavailable. Please try again later.' },
+        { status: 503 }
+      );
+    }
+
     const rawToken = crypto.randomBytes(32).toString('hex');
     const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
 
@@ -92,10 +100,10 @@ export async function POST(request: NextRequest) {
 
     const siteUrl = getSiteUrl();
     const verifyUrl = `${siteUrl}/api/creators/apply?token=${rawToken}`;
-    const resendKey = process.env.RESEND_API_KEY?.trim();
 
-    if (resendKey && !resendKey.includes('placeholder')) {
-      await fetch('https://api.resend.com/emails', {
+    let emailDelivered = false;
+    try {
+      const res = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${resendKey}`,
@@ -107,7 +115,22 @@ export async function POST(request: NextRequest) {
           subject: 'Verify your VeraLM Creator Application',
           text: `Hi ${fullName},\n\nClick the link below within 24 hours to verify your email and complete your VeraLM creator onboarding:\n\n${verifyUrl}\n`,
         }),
-      }).catch((err) => console.warn('[Creator Apply] Email send warning:', err));
+        signal: AbortSignal.timeout(10_000),
+      });
+      emailDelivered = res.ok;
+      if (!res.ok) {
+        console.error('[Creator Apply] Resend API returned non-OK status:', res.status);
+      }
+    } catch (err) {
+      console.error('[Creator Apply] Email send error:', err);
+    }
+
+    if (!emailDelivered) {
+      await db.delete(creatorApplications).where(eq(creatorApplications.tokenHash, tokenHash));
+      return NextResponse.json(
+        { error: 'Failed to send verification email. Please try again later.' },
+        { status: 503 }
+      );
     }
 
     // Uniform response prevents email enumeration

@@ -1,4 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { eq } from 'drizzle-orm';
+import { db as pgDb } from '@/db/client';
+import { users } from '@/db/schema';
 import { bearerToken } from '@/lib/auth/request';
 import { createServerClient } from '@/lib/supabase';
 import { generateSessionId } from '@/lib/utils';
@@ -28,6 +31,7 @@ async function recordSearchAttribution(params: {
   modelUsed?: string;
   aiSource: string;
   wasCached: boolean;
+  subscriptionQuery?: boolean;
   vaultResults: SearchVaultRow[];
 }): Promise<string | undefined> {
   const {
@@ -39,6 +43,7 @@ async function recordSearchAttribution(params: {
     modelUsed,
     aiSource,
     wasCached,
+    subscriptionQuery,
     vaultResults,
   } = params;
 
@@ -53,6 +58,7 @@ async function recordSearchAttribution(params: {
     latencyMs,
     modelUsed: modelUsed || aiSource,
     wasCached,
+    subscriptionQuery,
     rows: vaultResults.map((row, idx) => {
       const rank = idx + 1;
       const wasCited = citedIndices.has(rank);
@@ -157,6 +163,36 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    let isProSubscription = false;
+    if (userId) {
+      try {
+        const [userRow] = await pgDb
+          .select({
+            isActive: users.isActive,
+            subscriptionTier: users.subscriptionTier,
+            proExpiresAt: users.proExpiresAt,
+          })
+          .from(users)
+          .where(eq(users.id, userId))
+          .limit(1);
+
+        if (userRow && !userRow.isActive) {
+          return NextResponse.json({ error: 'Account is deactivated.' }, { status: 403 });
+        }
+
+        if (
+          !apiKeyAuth &&
+          userRow &&
+          userRow.subscriptionTier === 'pro' &&
+          (!userRow.proExpiresAt || userRow.proExpiresAt.getTime() > Date.now())
+        ) {
+          isProSubscription = true;
+        }
+      } catch {
+        // Non-blocking lookup fallback
+      }
+    }
+
     const startTime = Date.now();
     const country = request.headers.get('x-vercel-ip-country');
     const regionHint = country && country !== 'XX' ? `Country code ${country}` : null;
@@ -180,6 +216,7 @@ export async function POST(request: NextRequest) {
           modelUsed: cached.modelUsed,
           aiSource: 'cache',
           wasCached: true,
+          subscriptionQuery: isProSubscription,
           vaultResults: cached.vaultRows,
         });
 
@@ -322,6 +359,7 @@ export async function POST(request: NextRequest) {
                   modelUsed: finalModel,
                   aiSource: finalAiSource,
                   wasCached: false,
+                  subscriptionQuery: isProSubscription,
                   vaultResults: citedRows,
                 });
 
@@ -392,23 +430,27 @@ export async function POST(request: NextRequest) {
     );
     const filtered = filterAndRenumberCitedSources(synthesized.answer, vaultResults);
     const answer = filtered.answer;
-    const citedRows = filtered.rows;
+    const responseTruncated = Boolean(synthesized.truncated);
+    const citedRows = responseTruncated ? [] : filtered.rows;
     const { aiSource, modelUsed } = synthesized;
 
     const latencyMs = Date.now() - startTime;
-    const queryId = await recordSearchAttribution({
-      sessionId: effectiveSessionId,
-      userId,
-      cleanQuery,
-      answer,
-      latencyMs,
-      modelUsed,
-      aiSource,
-      wasCached: false,
-      vaultResults: citedRows,
-    });
+    const queryId = responseTruncated
+      ? undefined
+      : await recordSearchAttribution({
+          sessionId: effectiveSessionId,
+          userId,
+          cleanQuery,
+          answer,
+          latencyMs,
+          modelUsed,
+          aiSource,
+          wasCached: false,
+          subscriptionQuery: isProSubscription,
+          vaultResults: citedRows,
+        });
 
-    if (safeHistory.length === 0 && aiSource === 'gemini' && citedRows.length > 0) {
+    if (!responseTruncated && safeHistory.length === 0 && aiSource === 'gemini' && citedRows.length > 0) {
       await storeQueryCache(cleanQuery, categorySlug, deepMode, {
         answer,
         vaultRows: citedRows,

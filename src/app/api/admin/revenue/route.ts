@@ -145,6 +145,7 @@ export async function POST(request: NextRequest) {
             and(
               inArray(creatorEarnings.id, rawIds),
               eq(creatorEarnings.status, 'pending_payout'),
+              sql`${creatorEarnings.payoutMethodSnapshot} IS NOT NULL`,
               sql`COALESCE(${creatorEarnings.payoutMethodSnapshot}->>'methodType', '') <> 'stripe_connect'`
             )
           )
@@ -158,16 +159,14 @@ export async function POST(request: NextRequest) {
 
         if (rows.length === 0) return rows;
 
-        const distinctPeriods = new Set(rows.map((r) => r.revenuePeriod));
-        if (distinctPeriods.size > 1) {
-          throw new Error('MIXED_PERIOD_BATCH');
-        }
+        const sortedPeriods = Array.from(new Set(rows.map((r) => r.revenuePeriod))).sort();
+        const batchPeriod = sortedPeriods[sortedPeriods.length - 1] ?? rows[0].revenuePeriod;
 
         const totalAmountUsd = rows.reduce((s, r) => s + Number(r.netEarnings || 0), 0);
         const [batch] = await tx
           .insert(payoutBatches)
           .values({
-            revenuePeriod: rows[0].revenuePeriod,
+            revenuePeriod: batchPeriod,
             payoutReference,
             settledBy: auth.account.id,
             totalAmountUsd: totalAmountUsd.toFixed(4),
@@ -234,70 +233,137 @@ export async function POST(request: NextRequest) {
 
     const rawSub = Number(body.subscriptionRevenue ?? 0);
     const rawAd = Number(body.adRevenue ?? 0);
+    const rawEnterprise = body.enterpriseRevenue !== undefined ? Number(body.enterpriseRevenue) : null;
     const rawInfra = Number(body.infrastructureCost ?? 45);
-    if (!Number.isFinite(rawSub) || !Number.isFinite(rawAd) || !Number.isFinite(rawInfra)) {
+    const rawAiCost = body.aiInferenceCost !== undefined ? Number(body.aiInferenceCost) : null;
+    const rawPayCost = body.paymentProcessingCost !== undefined ? Number(body.paymentProcessingCost) : null;
+    const rawPlagCost = body.plagiarismApiCost !== undefined ? Number(body.plagiarismApiCost) : null;
+    const rawOtherCost = body.otherCosts !== undefined ? Number(body.otherCosts) : null;
+
+    if (
+      !Number.isFinite(rawSub) ||
+      !Number.isFinite(rawAd) ||
+      !Number.isFinite(rawInfra) ||
+      (rawEnterprise !== null && !Number.isFinite(rawEnterprise)) ||
+      (rawAiCost !== null && !Number.isFinite(rawAiCost)) ||
+      (rawPayCost !== null && !Number.isFinite(rawPayCost)) ||
+      (rawPlagCost !== null && !Number.isFinite(rawPlagCost)) ||
+      (rawOtherCost !== null && !Number.isFinite(rawOtherCost))
+    ) {
       return NextResponse.json({ error: 'Revenue and cost amounts must be valid numbers.' }, { status: 400 });
     }
 
-    const subscriptionRevenue = Math.max(0, rawSub);
-    const adRevenue = Math.max(0, rawAd);
-    const infrastructureCost = Math.max(0, rawInfra);
-    const grossRevenue = subscriptionRevenue + adRevenue;
-    const netDistributable = Math.max(0, grossRevenue - infrastructureCost);
-    const creatorPool = netDistributable * 0.9;
-    const creatorPoolPct = grossRevenue > 0 ? (creatorPool / grossRevenue) * 100 : 0;
+    const txResult = await db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select({
+          id: platformRevenue.id,
+          status: platformRevenue.status,
+          enterpriseRevenue: platformRevenue.enterpriseRevenue,
+          aiInferenceCost: platformRevenue.aiInferenceCost,
+          paymentProcessingCost: platformRevenue.paymentProcessingCost,
+          plagiarismApiCost: platformRevenue.plagiarismApiCost,
+          otherCosts: platformRevenue.otherCosts,
+        })
+        .from(platformRevenue)
+        .where(eq(platformRevenue.revenuePeriod, revenuePeriod))
+        .limit(1);
 
-    // Protect closed or audited revenue periods from silent mutation
-    const [existing] = await db
-      .select({ id: platformRevenue.id, status: platformRevenue.status })
-      .from(platformRevenue)
-      .where(eq(platformRevenue.revenuePeriod, revenuePeriod))
-      .limit(1);
+      if (existing && (existing.status === 'closed' || existing.status === 'audited')) {
+        return { conflictStatus: existing.status as string, saved: null };
+      }
 
-    if (existing && (existing.status === 'closed' || existing.status === 'audited')) {
+      const subscriptionRevenue = Math.max(0, rawSub);
+      const adRevenue = Math.max(0, rawAd);
+      const enterpriseRevenue = Math.max(
+        0,
+        rawEnterprise !== null ? rawEnterprise : Number(existing?.enterpriseRevenue ?? 0)
+      );
+      const infrastructureCost = Math.max(0, rawInfra);
+      const aiInferenceCost = Math.max(
+        0,
+        rawAiCost !== null ? rawAiCost : Number(existing?.aiInferenceCost ?? 0)
+      );
+      const paymentProcessingCost = Math.max(
+        0,
+        rawPayCost !== null ? rawPayCost : Number(existing?.paymentProcessingCost ?? 0)
+      );
+      const plagiarismApiCost = Math.max(
+        0,
+        rawPlagCost !== null ? rawPlagCost : Number(existing?.plagiarismApiCost ?? 0)
+      );
+      const otherCosts = Math.max(
+        0,
+        rawOtherCost !== null ? rawOtherCost : Number(existing?.otherCosts ?? 0)
+      );
+
+      const grossRevenue = subscriptionRevenue + adRevenue + enterpriseRevenue;
+      const totalCosts =
+        infrastructureCost + aiInferenceCost + paymentProcessingCost + plagiarismApiCost + otherCosts;
+      const netDistributable = Math.max(0, grossRevenue - totalCosts);
+      const creatorPool = netDistributable * 0.9;
+      const creatorPoolPct = grossRevenue > 0 ? (creatorPool / grossRevenue) * 100 : 0;
+
+      const [saved] = await tx
+        .insert(platformRevenue)
+        .values({
+          revenuePeriod,
+          subscriptionRevenue: subscriptionRevenue.toFixed(4),
+          adRevenue: adRevenue.toFixed(4),
+          enterpriseRevenue: enterpriseRevenue.toFixed(4),
+          grossRevenue: grossRevenue.toFixed(4),
+          infrastructureCost: infrastructureCost.toFixed(4),
+          aiInferenceCost: aiInferenceCost.toFixed(4),
+          paymentProcessingCost: paymentProcessingCost.toFixed(4),
+          plagiarismApiCost: plagiarismApiCost.toFixed(4),
+          otherCosts: otherCosts.toFixed(4),
+          creatorPool: creatorPool.toFixed(4),
+          creatorPoolPct: creatorPoolPct.toFixed(2),
+          status: 'open',
+        })
+        .onConflictDoUpdate({
+          target: platformRevenue.revenuePeriod,
+          where: sql`${platformRevenue.status} NOT IN ('closed', 'audited')`,
+          set: {
+            subscriptionRevenue: subscriptionRevenue.toFixed(4),
+            adRevenue: adRevenue.toFixed(4),
+            enterpriseRevenue: enterpriseRevenue.toFixed(4),
+            grossRevenue: grossRevenue.toFixed(4),
+            infrastructureCost: infrastructureCost.toFixed(4),
+            aiInferenceCost: aiInferenceCost.toFixed(4),
+            paymentProcessingCost: paymentProcessingCost.toFixed(4),
+            plagiarismApiCost: plagiarismApiCost.toFixed(4),
+            otherCosts: otherCosts.toFixed(4),
+            creatorPool: creatorPool.toFixed(4),
+            creatorPoolPct: creatorPoolPct.toFixed(2),
+            updatedAt: new Date(),
+          },
+        })
+        .returning();
+
+      if (!saved) {
+        return { conflictStatus: 'closed', saved: null };
+      }
+
+      await tx.insert(auditLog).values({
+        actorId: auth.account.id,
+        actorRole: auth.account.role,
+        action: 'admin.revenue_recorded',
+        entityType: 'platform_revenue',
+        entityId: saved.id,
+        metadata: { revenuePeriod, grossRevenue, creatorPool },
+      });
+
+      return { conflictStatus: null, saved };
+    });
+
+    if (!txResult.saved) {
       return NextResponse.json(
-        { error: `Revenue period ${revenuePeriod} is already ${existing.status}.` },
+        { error: `Revenue period ${revenuePeriod} is already ${txResult.conflictStatus}.` },
         { status: 409 }
       );
     }
 
-    const [saved] = await db
-      .insert(platformRevenue)
-      .values({
-        revenuePeriod,
-        subscriptionRevenue: subscriptionRevenue.toFixed(4),
-        adRevenue: adRevenue.toFixed(4),
-        grossRevenue: grossRevenue.toFixed(4),
-        infrastructureCost: infrastructureCost.toFixed(4),
-        creatorPool: creatorPool.toFixed(4),
-        creatorPoolPct: creatorPoolPct.toFixed(2),
-        status: 'open',
-      })
-      .onConflictDoUpdate({
-        target: platformRevenue.revenuePeriod,
-        where: sql`${platformRevenue.status} NOT IN ('closed', 'audited')`,
-        set: {
-          subscriptionRevenue: subscriptionRevenue.toFixed(4),
-          adRevenue: adRevenue.toFixed(4),
-          grossRevenue: grossRevenue.toFixed(4),
-          infrastructureCost: infrastructureCost.toFixed(4),
-          creatorPool: creatorPool.toFixed(4),
-          creatorPoolPct: creatorPoolPct.toFixed(2),
-          updatedAt: new Date(),
-        },
-      })
-      .returning();
-
-    await db.insert(auditLog).values({
-      actorId: auth.account.id,
-      actorRole: auth.account.role,
-      action: 'admin.revenue_recorded',
-      entityType: 'platform_revenue',
-      entityId: saved.id,
-      metadata: { revenuePeriod, grossRevenue, creatorPool },
-    });
-
-    return NextResponse.json({ record: saved });
+    return NextResponse.json({ record: txResult.saved });
   } catch (err) {
     if (err instanceof Error && err.message === 'MIXED_PERIOD_BATCH') {
       return NextResponse.json(

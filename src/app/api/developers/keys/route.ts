@@ -295,27 +295,75 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: 'No valid update fields supplied.' }, { status: 400 });
     }
 
-    const [updated] = await db
-      .update(apiKeys)
-      .set(updates)
-      .where(and(eq(apiKeys.id, id), eq(apiKeys.userId, auth.user.id)))
-      .returning({
-        id: apiKeys.id,
-        name: apiKeys.name,
-        keyPrefix: apiKeys.keyPrefix,
-        tier: apiKeys.tier,
-        isActive: apiKeys.isActive,
-        disabledReason: apiKeys.disabledReason,
-        scopes: apiKeys.scopes,
-        allowedIps: apiKeys.allowedIps,
-      });
+    const txResult = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${auth.user.id}))`);
 
-    if (!updated) {
+      const [existingKey] = await tx
+        .select({
+          id: apiKeys.id,
+          isActive: apiKeys.isActive,
+          disabledReason: apiKeys.disabledReason,
+        })
+        .from(apiKeys)
+        .where(and(eq(apiKeys.id, id), eq(apiKeys.userId, auth.user.id)))
+        .limit(1);
+
+      if (!existingKey) return { notFound: true as const };
+
+      const wantsReactivate = input.isActive === true || input.rotate === true;
+      if (
+        wantsReactivate &&
+        existingKey.disabledReason &&
+        existingKey.disabledReason !== 'manual'
+      ) {
+        return {
+          forbidden: `This key is suspended (${existingKey.disabledReason}) and cannot be reactivated by the user.`,
+        };
+      }
+
+      if (wantsReactivate && !existingKey.isActive) {
+        const activeRows = await tx
+          .select({ id: apiKeys.id })
+          .from(apiKeys)
+          .where(and(eq(apiKeys.userId, auth.user.id), eq(apiKeys.isActive, true)));
+        if (activeRows.length >= 10) {
+          return { limitReached: true as const };
+        }
+      }
+
+      const [updated] = await tx
+        .update(apiKeys)
+        .set(updates)
+        .where(and(eq(apiKeys.id, id), eq(apiKeys.userId, auth.user.id)))
+        .returning({
+          id: apiKeys.id,
+          name: apiKeys.name,
+          keyPrefix: apiKeys.keyPrefix,
+          tier: apiKeys.tier,
+          isActive: apiKeys.isActive,
+          disabledReason: apiKeys.disabledReason,
+          scopes: apiKeys.scopes,
+          allowedIps: apiKeys.allowedIps,
+        });
+
+      return { updated };
+    });
+
+    if ('notFound' in txResult || !txResult.updated) {
       return NextResponse.json({ error: 'API key not found.' }, { status: 404 });
+    }
+    if ('forbidden' in txResult) {
+      return NextResponse.json({ error: txResult.forbidden }, { status: 403 });
+    }
+    if ('limitReached' in txResult) {
+      return NextResponse.json(
+        { error: 'Maximum of 10 active API keys reached. Revoke an unused key first.' },
+        { status: 400 }
+      );
     }
 
     return NextResponse.json(
-      { key: updated, ...(rotatedRawKey ? { rawKey: rotatedRawKey } : {}) },
+      { key: txResult.updated, ...(rotatedRawKey ? { rawKey: rotatedRawKey } : {}) },
       { headers: { 'Cache-Control': 'private, no-store' } }
     );
   } catch (err) {

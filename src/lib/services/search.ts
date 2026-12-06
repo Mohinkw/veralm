@@ -545,6 +545,7 @@ export async function synthesizeSearchAnswer(
   answer: string;
   aiSource: string;
   modelUsed?: string;
+  truncated?: boolean;
 }> {
   if (!hasAnyAI()) {
     const fallbackAnswer = vaultResults.length
@@ -568,7 +569,12 @@ export async function synthesizeSearchAnswer(
     history: options?.history,
     maxOutputTokens,
   });
-  return { answer: result.answer, aiSource: result.source, modelUsed: result.modelUsed };
+  return {
+    answer: result.answer,
+    aiSource: result.source,
+    modelUsed: result.modelUsed,
+    truncated: result.truncated,
+  };
 }
 
 export async function* synthesizeSearchAnswerStream(
