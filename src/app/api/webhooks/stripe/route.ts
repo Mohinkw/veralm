@@ -467,6 +467,36 @@ export async function POST(request: NextRequest) {
           break;
         }
 
+        case 'charge.dispute.closed': {
+          const status = asString(obj.status);
+          const paymentIntentId = asString(obj.payment_intent);
+          if (status === 'won' && paymentIntentId) {
+            // Re-enable keys that were suspended solely for this chargeback if dispute was won
+            const [topupTx] = await tx
+              .select({ userId: apiCreditTransactions.userId })
+              .from(apiCreditTransactions)
+              .where(
+                and(
+                  eq(apiCreditTransactions.paymentIntentId, paymentIntentId),
+                  eq(apiCreditTransactions.txType, 'topup')
+                )
+              )
+              .limit(1);
+            if (topupTx) {
+              await tx
+                .update(apiKeys)
+                .set({ isActive: true, disabledReason: null })
+                .where(
+                  and(
+                    eq(apiKeys.userId, topupTx.userId),
+                    eq(apiKeys.disabledReason, 'chargeback_deficit')
+                  )
+                );
+            }
+          }
+          break;
+        }
+
         case 'invoice.payment_failed': {
           console.warn('[Stripe Webhook] Invoice payment failed for customer:', asString(obj.customer));
           break;

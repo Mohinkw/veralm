@@ -16,9 +16,8 @@ import { isRateLimited } from '@/lib/rate-limit';
 
 /**
  * POST /api/account/delete
- * GDPR/CCPA account deletion: deletes conversations, API keys, payout methods,
- * anonymizes personal PII on users/creator_profiles (preserving legally required financial/audit ledgers),
- * and deletes the Supabase Auth identity.
+ * GDPR/CCPA account deletion: cancels active billing subscriptions, deletes Supabase Auth identity,
+ * deletes conversations/API keys/payout methods, and anonymizes personal PII on users/creator_profiles.
  */
 export async function POST(request: NextRequest) {
   const auth = await requireUser(request);
@@ -32,7 +31,7 @@ export async function POST(request: NextRequest) {
     const userId = auth.user.id;
     const anonymizedEmail = `deleted-${userId.slice(0, 8)}@deleted.veralm.local`;
 
-    // Cancel any active Stripe/Polar Pro subscription before anonymizing account
+    // 1. Cancel any active Stripe/Polar Pro subscription synchronously and fail if provider rejects
     const [billingAccount] = await db
       .select({
         billingProvider: users.billingProvider,
@@ -43,27 +42,66 @@ export async function POST(request: NextRequest) {
       .limit(1);
 
     if (billingAccount?.providerSubscriptionId) {
-      if (billingAccount.billingProvider === 'stripe' && process.env.STRIPE_SECRET_KEY) {
-        await fetch(
+      if (billingAccount.billingProvider === 'stripe') {
+        if (!process.env.STRIPE_SECRET_KEY) {
+          return NextResponse.json(
+            { error: 'Unable to cancel active Stripe subscription right now.' },
+            { status: 502 }
+          );
+        }
+        const stripeRes = await fetch(
           `https://api.stripe.com/v1/subscriptions/${encodeURIComponent(billingAccount.providerSubscriptionId)}`,
           {
             method: 'DELETE',
             headers: { Authorization: `Bearer ${process.env.STRIPE_SECRET_KEY}` },
+            signal: AbortSignal.timeout(10_000),
           }
-        ).catch((err) => console.warn('[Account Delete] Stripe cancel warning:', err));
-      } else if (billingAccount.billingProvider === 'polar' && process.env.POLAR_ACCESS_TOKEN) {
+        );
+        if (!stripeRes.ok && stripeRes.status !== 404) {
+          console.error('[Account Delete] Stripe cancel failed:', stripeRes.status);
+          return NextResponse.json(
+            { error: 'Could not cancel active Stripe subscription. Please try again.' },
+            { status: 502 }
+          );
+        }
+      } else if (billingAccount.billingProvider === 'polar') {
+        if (!process.env.POLAR_ACCESS_TOKEN) {
+          return NextResponse.json(
+            { error: 'Unable to cancel active Polar subscription right now.' },
+            { status: 502 }
+          );
+        }
         const polarBase =
           process.env.POLAR_SERVER === 'sandbox' ? 'https://sandbox-api.polar.sh' : 'https://api.polar.sh';
-        await fetch(
+        const polarRes = await fetch(
           `${polarBase}/v1/subscriptions/${encodeURIComponent(billingAccount.providerSubscriptionId)}`,
           {
             method: 'DELETE',
             headers: { Authorization: `Bearer ${process.env.POLAR_ACCESS_TOKEN}` },
+            signal: AbortSignal.timeout(10_000),
           }
-        ).catch((err) => console.warn('[Account Delete] Polar cancel warning:', err));
+        );
+        if (!polarRes.ok && polarRes.status !== 404) {
+          console.error('[Account Delete] Polar cancel failed:', polarRes.status);
+          return NextResponse.json(
+            { error: 'Could not cancel active Polar subscription. Please try again.' },
+            { status: 502 }
+          );
+        }
       }
     }
 
+    // 2. Delete Supabase Auth identity first so failed auth deletion aborts before reporting success
+    const { error: authDelError } = await createServerClient().auth.admin.deleteUser(userId);
+    if (authDelError && !/not\s*found/i.test(authDelError.message || '')) {
+      console.error('[Account Delete] Auth user delete failed:', authDelError.message);
+      return NextResponse.json(
+        { error: 'Could not complete authentication identity deletion. Please try again.' },
+        { status: 502 }
+      );
+    }
+
+    // 3. Purge personal tables & scrub PII inside a single DB transaction
     await db.transaction(async (tx) => {
       await tx.delete(conversations).where(eq(conversations.userId, userId));
       await tx.delete(apiKeys).where(eq(apiKeys.userId, userId));
@@ -90,6 +128,10 @@ export async function POST(request: NextRequest) {
             profileImageUrl: null,
             socialLinks: {},
             qualifications: null,
+            verifiedDomain: null,
+            verificationMethod: null,
+            verificationBadges: {},
+            stripeAccountId: null,
             paymentEmail: null,
             taxCountry: null,
             taxId: null,
@@ -106,6 +148,8 @@ export async function POST(request: NextRequest) {
           isActive: false,
           subscriptionTier: 'free',
           subscriptionStatus: 'canceled',
+          billingProvider: null,
+          stripeCustomerId: null,
           providerSubscriptionId: null,
           proExpiresAt: null,
           updatedAt: new Date(),
@@ -119,10 +163,6 @@ export async function POST(request: NextRequest) {
         entityType: 'users',
         entityId: userId,
       });
-    });
-
-    await createServerClient().auth.admin.deleteUser(userId).catch((err) => {
-      console.warn('[Account Delete] Auth user cleanup warning:', err);
     });
 
     const res = NextResponse.json({ deleted: true });

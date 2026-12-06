@@ -17,6 +17,8 @@ function scrubSentryEvent<T extends Sentry.Event>(event: T): T {
 function hasClientErrorMonitoringConsent(): boolean {
   if (typeof document === 'undefined') return false;
   try {
+    const gpc = (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl;
+    if (gpc === true) return false;
     const raw = localStorage.getItem('veralm_consent_v1');
     if (!raw) return false;
     const parsed = JSON.parse(raw) as { analytics?: boolean };

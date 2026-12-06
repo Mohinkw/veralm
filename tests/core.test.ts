@@ -70,6 +70,7 @@ test('calculateRevenueDistribution deducts proportional server cost and 10% plat
         creatorId: 'c1',
         views: 750,
         grossAdRevenue: 120,
+        queryContributions: 6,
         minimumPayout: 50,
       },
       {
@@ -77,10 +78,11 @@ test('calculateRevenueDistribution deducts proportional server cost and 10% plat
         creatorId: 'c2',
         views: 250,
         grossAdRevenue: 20,
+        queryContributions: 1,
         minimumPayout: 50,
       },
     ],
-    40 // $40 total server cost allocated proportionally by gross revenue (120/140 vs 20/140)
+    40 // $40 total server cost allocated proportionally by verified citation share (6/7 vs 1/7)
   );
 
   assert.equal(result.creatorPoolPct, 90);

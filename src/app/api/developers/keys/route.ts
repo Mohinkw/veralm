@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { db } from '@/db/client';
 import { apiCreditTransactions, apiKeys, users } from '@/db/schema';
 import {
@@ -184,18 +184,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const existing = await db
-      .select({ id: apiKeys.id })
-      .from(apiKeys)
-      .where(and(eq(apiKeys.userId, auth.user.id), eq(apiKeys.isActive, true)));
-
-    if (existing.length >= 10) {
-      return NextResponse.json(
-        { error: 'Maximum of 10 active API keys reached. Revoke an unused key first.' },
-        { status: 400 }
-      );
-    }
-
     // 192-bit high-entropy key with detectable prefix for secret scanners
     const rawKey = `vlm_live_${crypto.randomBytes(24).toString('hex')}`;
     const keyHash = crypto.createHash('sha256').update(rawKey).digest('hex');
@@ -204,34 +192,54 @@ export async function POST(request: NextRequest) {
       requestedTier === 'payg' ? 0 : requestedTier === 'pro' ? PRO_MONTHLY_QUOTA : FREE_MONTHLY_QUOTA;
     const nextMonthReset = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
 
-    const [created] = await db
-      .insert(apiKeys)
-      .values({
-        userId: auth.user.id,
-        name: rawName,
-        keyHash,
-        keyPrefix,
-        tier: requestedTier,
-        monthlyQuota,
-        scopes,
-        allowedIps,
-        expiresAt,
-        quotaResetAt: nextMonthReset,
-        hourlyWindowStart: new Date(Math.floor(now.getTime() / (60 * 60 * 1000)) * 60 * 60 * 1000),
-      })
-      .returning({
-        id: apiKeys.id,
-        name: apiKeys.name,
-        keyPrefix: apiKeys.keyPrefix,
-        tier: apiKeys.tier,
-        monthlyQuota: apiKeys.monthlyQuota,
-        requestsUsed: apiKeys.requestsUsed,
-        scopes: apiKeys.scopes,
-        allowedIps: apiKeys.allowedIps,
-        expiresAt: apiKeys.expiresAt,
-        isActive: apiKeys.isActive,
-        createdAt: apiKeys.createdAt,
-      });
+    const created = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${auth.user.id}))`);
+      const existing = await tx
+        .select({ id: apiKeys.id })
+        .from(apiKeys)
+        .where(and(eq(apiKeys.userId, auth.user.id), eq(apiKeys.isActive, true)));
+
+      if (existing.length >= 10) {
+        return null;
+      }
+
+      const [row] = await tx
+        .insert(apiKeys)
+        .values({
+          userId: auth.user.id,
+          name: rawName,
+          keyHash,
+          keyPrefix,
+          tier: requestedTier,
+          monthlyQuota,
+          scopes,
+          allowedIps,
+          expiresAt,
+          quotaResetAt: nextMonthReset,
+          hourlyWindowStart: new Date(Math.floor(now.getTime() / (60 * 60 * 1000)) * 60 * 60 * 1000),
+        })
+        .returning({
+          id: apiKeys.id,
+          name: apiKeys.name,
+          keyPrefix: apiKeys.keyPrefix,
+          tier: apiKeys.tier,
+          monthlyQuota: apiKeys.monthlyQuota,
+          requestsUsed: apiKeys.requestsUsed,
+          scopes: apiKeys.scopes,
+          allowedIps: apiKeys.allowedIps,
+          expiresAt: apiKeys.expiresAt,
+          isActive: apiKeys.isActive,
+          createdAt: apiKeys.createdAt,
+        });
+      return row;
+    });
+
+    if (!created) {
+      return NextResponse.json(
+        { error: 'Maximum of 10 active API keys reached. Revoke an unused key first.' },
+        { status: 400 }
+      );
+    }
 
     return NextResponse.json(
       { key: created, rawKey },

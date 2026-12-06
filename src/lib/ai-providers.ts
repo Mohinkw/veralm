@@ -315,8 +315,11 @@ export async function* generateChatAnswerStream(
               : model.generateContentStream(userPrompt);
           const streamResult = await withTimeout(streamPromise, 20_000, options?.signal);
 
+          let lastFinishReason: string | undefined;
           for await (const chunk of streamResult.stream) {
             if (options?.signal?.aborted) break;
+            const candidateReason = chunk.candidates?.[0]?.finishReason;
+            if (candidateReason) lastFinishReason = String(candidateReason);
             const delta = chunk.text();
             if (delta) {
               emittedAny = true;
@@ -327,12 +330,16 @@ export async function* generateChatAnswerStream(
 
           if (fullText.trim()) {
             currentKeyCursor = (keyIndex + 1) % totalKeys;
+            const isMaxTokenCut =
+              lastFinishReason === "MAX_TOKENS" ||
+              lastFinishReason === "SAFETY" ||
+              lastFinishReason === "RECITATION";
             yield {
               type: "done",
               answer: fullText.trim(),
               modelUsed: modelName,
               source: "gemini",
-              truncated: Boolean(options?.signal?.aborted),
+              truncated: Boolean(options?.signal?.aborted) || isMaxTokenCut,
             };
             return;
           }

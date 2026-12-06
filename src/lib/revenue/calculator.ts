@@ -114,18 +114,14 @@ export function calculateRevenueDistribution(
 
   const combinedGrossMicro = grossAdMicro + subApiMicro;
   const netDistributableMicro = Math.max(0, combinedGrossMicro - serverCostMicro);
-  const targetCreatorPoolMicro = Math.round(netDistributableMicro * creatorRate);
+  const targetCreatorPoolMicro =
+    totalCitationWeight > 0 ? Math.round(netDistributableMicro * creatorRate) : 0;
   const targetPlatformFeeMicro = netDistributableMicro - targetCreatorPoolMicro;
 
   const postWeights = posts.map((post) => {
     const grossAd = toMicro(Math.max(0, post.grossAdRevenue));
     const citWeight = Math.max(0, post.contributionWeightSum ?? post.queryContributions ?? 0);
-    const citationShare =
-      totalCitationWeight > 0
-        ? citWeight / totalCitationWeight
-        : subApiMicro > 0 && posts.length > 0
-          ? 1 / posts.length
-          : 0;
+    const citationShare = totalCitationWeight > 0 ? citWeight / totalCitationWeight : 0;
     const grossCitationMicro = subApiMicro * citationShare;
     return {
       post,
@@ -138,7 +134,7 @@ export function calculateRevenueDistribution(
   const weightVector =
     totalCitationWeight > 0
       ? postWeights.map((p) => Math.max(0, p.post.contributionWeightSum ?? p.post.queryContributions ?? 0))
-      : postWeights.map((p) => p.totalGrossWeight);
+      : postWeights.map(() => 0);
   const costAllocMicros = allocateMicroByWeights(serverCostMicro, weightVector);
   const feeAllocMicros = allocateMicroByWeights(targetPlatformFeeMicro, weightVector);
   const netAllocMicros = allocateMicroByWeights(targetCreatorPoolMicro, weightVector);

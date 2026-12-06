@@ -47,6 +47,10 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
           subscriptionRevenue: platformRevenue.subscriptionRevenue,
           enterpriseRevenue: platformRevenue.enterpriseRevenue,
           infrastructureCost: platformRevenue.infrastructureCost,
+          aiInferenceCost: platformRevenue.aiInferenceCost,
+          paymentProcessingCost: platformRevenue.paymentProcessingCost,
+          plagiarismApiCost: platformRevenue.plagiarismApiCost,
+          otherCosts: platformRevenue.otherCosts,
         })
         .from(platformRevenue)
         .where(eq(platformRevenue.revenuePeriod, revenuePeriod))
@@ -68,7 +72,7 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
       const res = await db.execute(sql`
         SELECT COALESCE(SUM(amount_cents), 0)::bigint AS total_cents
         FROM api_credit_transactions
-        WHERE tx_type = 'topup'
+        WHERE tx_type IN ('topup', 'refund', 'dispute')
           AND to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM') = ${revenuePeriod}
       `);
       const cents = Number((res.rows?.[0] as { total_cents?: string | number } | undefined)?.total_cents ?? 0);
@@ -84,10 +88,15 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
     }
 
     const existingInfra = Number(existingPeriod?.infrastructureCost ?? 0);
-    const monthlyServerCost =
+    const infraCost =
       Number.isFinite(existingInfra) && existingInfra > 0
         ? existingInfra
         : Number(process.env.MONTHLY_SERVER_COST_USD || '45');
+    const aiCost = Math.max(0, Number(existingPeriod?.aiInferenceCost ?? 0) || 0);
+    const paymentCost = Math.max(0, Number(existingPeriod?.paymentProcessingCost ?? 0) || 0);
+    const plagiarismCost = Math.max(0, Number(existingPeriod?.plagiarismApiCost ?? 0) || 0);
+    const otherCost = Math.max(0, Number(existingPeriod?.otherCosts ?? 0) || 0);
+    const monthlyServerCost = infraCost + aiCost + paymentCost + plagiarismCost + otherCost;
 
     const distribution = await step.run('compute-and-persist-revenue', async () => {
       return await db.transaction(async (tx) => {

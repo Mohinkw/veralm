@@ -158,6 +158,11 @@ export async function POST(request: NextRequest) {
 
         if (rows.length === 0) return rows;
 
+        const distinctPeriods = new Set(rows.map((r) => r.revenuePeriod));
+        if (distinctPeriods.size > 1) {
+          throw new Error('MIXED_PERIOD_BATCH');
+        }
+
         const totalAmountUsd = rows.reduce((s, r) => s + Number(r.netEarnings || 0), 0);
         const [batch] = await tx
           .insert(payoutBatches)
@@ -294,6 +299,12 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ record: saved });
   } catch (err) {
+    if (err instanceof Error && err.message === 'MIXED_PERIOD_BATCH') {
+      return NextResponse.json(
+        { error: 'Manual payout batches must belong to a single revenue period.' },
+        { status: 400 }
+      );
+    }
     console.error('[Admin Revenue POST] Error:', err);
     return NextResponse.json({ error: 'Could not save revenue record.' }, { status: 500 });
   }

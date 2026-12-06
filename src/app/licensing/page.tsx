@@ -61,7 +61,7 @@ export default function LicensingPage() {
           <h1 className="text-3xl sm:text-4xl font-bold tracking-tight mb-2">
             Creator Licensing Agreement
           </h1>
-          <p className="text-muted-foreground text-sm">Version 1.1 — November 2026</p>
+          <p className="text-muted-foreground text-sm">Version 1.2 — December 2026</p>
         </div>
 
         {/* Revenue Formula */}
@@ -71,8 +71,9 @@ export default function LicensingPage() {
           </h2>
           <div className="space-y-3 text-sm leading-relaxed text-muted-foreground">
             <p>
-              <strong className="text-foreground">Net Revenue Pool</strong> = Gross Ad &amp; Pro
-              Subscription Revenue − (Direct AI Inference + Server/Database Expenses)
+              <strong className="text-foreground">Net Revenue Pool</strong> = Gross Ad, Pro
+              Subscription &amp; API Revenue − (Infrastructure + AI Inference + Payment Processing
+              + Verification Costs)
             </p>
             <p>
               <strong className="text-foreground">Monthly Creator Royalty Pool</strong> = Up to 90%
@@ -84,7 +85,7 @@ export default function LicensingPage() {
             </p>
             <ul className="list-disc list-inside space-y-1 pt-2">
               <li>Up to 90% of net revenue goes directly to verified creators</li>
-              <li>Infrastructure &amp; AI API costs are transparently deducted first</li>
+              <li>Infrastructure, AI inference, payment processing &amp; verification costs are deducted first</li>
               <li>Supported payouts: Stripe Connect, Payoneer, Wise, PayPal, Bank Wire, Crypto</li>
               <li>Minimum payout: $50.00 USD (balances below $50 roll over automatically)</li>
             </ul>
