@@ -55,12 +55,21 @@ export async function requireCreator(request: NextRequest) {
   // Ensure public.users record exists without reactivating suspended accounts
   if (!account) {
     const safeEmail = auth.user.email || `${auth.user.id}@veralm.user`;
-    await auth.db
+    const { error: userUpsertErr } = await auth.db
       .from('users')
       .upsert(
         { id: auth.user.id, email: safeEmail, role: 'creator', is_active: true },
         { onConflict: 'id', ignoreDuplicates: true }
       );
+    if (userUpsertErr && auth.user.email) {
+      // Fallback if another row already holds this email
+      await auth.db
+        .from('users')
+        .upsert(
+          { id: auth.user.id, email: `${auth.user.id}@veralm.user`, role: 'creator', is_active: true },
+          { onConflict: 'id', ignoreDuplicates: true }
+        );
+    }
   }
 
   let { data: profile, error } = await auth.db

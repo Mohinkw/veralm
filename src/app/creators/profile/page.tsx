@@ -19,10 +19,43 @@ export default function CreatorProfilePage() {
   const [website, setWebsite] = useState('');
   const [bio, setBio] = useState('');
   const [primaryNiche, setPrimaryNiche] = useState('Technology');
+  const [categoryOptions, setCategoryOptions] = useState<string[]>([
+    'Technology',
+    'Business',
+    'Education',
+    'Personal Finance',
+    'Health & Wellness',
+    'Science',
+    'Engineering & Math',
+    'Law & Policy',
+    'History & Society',
+    'Arts & Design',
+    'Food & Cooking',
+    'Travel',
+    'Home & Lifestyle',
+    'Sports & Fitness',
+    'Careers & Workplace',
+    'Gaming & Entertainment',
+  ]);
   const [isSaved, setIsSaved] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState('');
   const [loadingProfile, setLoadingProfile] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/categories')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && Array.isArray(data?.categories) && data.categories.length > 0) {
+          setCategoryOptions(data.categories.map((c: { name: string }) => c.name));
+        }
+      })
+      .catch(() => null);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (authLoading) return;
@@ -56,7 +89,7 @@ export default function CreatorProfilePage() {
               setBio(p.bio || '');
               setPrimaryNiche(
                 Array.isArray(p.primaryCategories) && p.primaryCategories.length > 0
-                  ? p.primaryCategories.join(', ')
+                  ? p.primaryCategories[0]
                   : 'Technology'
               );
               setError('');
@@ -90,7 +123,11 @@ export default function CreatorProfilePage() {
     setIsSaving(true);
 
     try {
-      const { data: { session } } = await supabase.auth.getSession();
+      let { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) {
+        const refreshed = await supabase.auth.refreshSession().catch(() => null);
+        session = refreshed?.data?.session ?? null;
+      }
       if (!session?.access_token) {
         setError('Please sign in to save your creator profile.');
         setIsSaving(false);
@@ -111,9 +148,9 @@ export default function CreatorProfilePage() {
         }),
       });
 
-      const body = await res.json();
+      const body = await res.json().catch(() => null);
       if (!res.ok) {
-        setError(body.error || 'Could not save profile.');
+        setError(body?.error || `Could not save profile (HTTP ${res.status}).`);
         setIsSaving(false);
         return;
       }
@@ -124,8 +161,8 @@ export default function CreatorProfilePage() {
 
       setIsSaved(true);
       setTimeout(() => setIsSaved(false), 3000);
-    } catch {
-      setError('Network error saving profile.');
+    } catch (err) {
+      setError(err instanceof Error ? `Network error saving profile: ${err.message}` : 'Network error saving profile.');
     } finally {
       setIsSaving(false);
     }
@@ -259,12 +296,21 @@ export default function CreatorProfilePage() {
                 <label htmlFor="profile-niche" className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                   Primary Subject Specialization
                 </label>
-                <Input
+                <select
                   id="profile-niche"
                   value={primaryNiche}
                   onChange={(e) => setPrimaryNiche(e.target.value)}
-                  placeholder="e.g. Technology, Science, Finance"
-                />
+                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                >
+                  {!categoryOptions.includes(primaryNiche) && primaryNiche && (
+                    <option value={primaryNiche}>{primaryNiche}</option>
+                  )}
+                  {categoryOptions.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
 
