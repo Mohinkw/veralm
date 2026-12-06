@@ -169,10 +169,16 @@ export default function CreatorArticlesPage() {
                   <tr>
                     <td colSpan={6} className="text-center py-12 text-muted-foreground">
                       <div className="space-y-3">
-                        <p>No articles found for your account. Submit verified articles to start earning royalties.</p>
+                        <p>
+                          No articles yet,{' '}
+                          <Link href="/creators/articles/new" className="text-primary font-semibold hover:underline">
+                            publish one
+                          </Link>
+                          .
+                        </p>
                         <Link href="/creators/articles/new" className={buttonVariants({ size: 'sm', className: 'gap-1.5' })}>
                           <Plus className="h-4 w-4" />
-                          Submit Your First Article
+                          Publish New Article
                         </Link>
                       </div>
                     </td>
