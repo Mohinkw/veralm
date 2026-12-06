@@ -17,9 +17,22 @@ if (
   throw new Error('[DB] DATABASE_URL is required in production.');
 }
 
+function sanitizeConnectionString(raw: string | undefined, hasExplicitCa: boolean): string | undefined {
+  if (!raw) return undefined;
+  if (!hasExplicitCa) return raw;
+  try {
+    const parsed = new URL(raw);
+    parsed.searchParams.delete('sslmode');
+    parsed.searchParams.delete('sslrootcert');
+    return parsed.toString();
+  } catch {
+    return raw;
+  }
+}
+
 const pool = new Pool({
   connectionString:
-    connectionString ||
+    sanitizeConnectionString(connectionString, Boolean(caCert)) ||
     (process.env.NODE_ENV === 'production'
       ? undefined
       : 'postgresql://postgres:postgres@127.0.0.1:5432/postgres'),
