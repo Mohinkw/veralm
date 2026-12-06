@@ -33,9 +33,10 @@ const AI_PATTERNS = [
 ];
 
 function escapeXmlTagContent(text: string): string {
-  return text
-    .replace(/<(\/?submission_title)>/gi, '&lt;$1&gt;')
-    .replace(/<(\/?submission_content)>/gi, '&lt;$1&gt;');
+  return text.replace(
+    /<(\/?(?:submission_title|submission_content)(?:\s[^>]*)?)>/gi,
+    '&lt;$1&gt;'
+  );
 }
 
 /**

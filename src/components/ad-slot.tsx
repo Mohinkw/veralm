@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAccount } from '@/lib/account-context';
 import { isLocalHostname } from '@/components/adsense-script';
+import { useConsentState } from '@/components/third-party-scripts';
 
 interface AdSlotProps {
   slot?: string;
@@ -22,6 +23,7 @@ declare global {
  */
 export function AdSlot({ slot, className = '', disabled = false }: AdSlotProps) {
   const { user } = useAccount();
+  const consent = useConsentState();
   const [isLocalHost, setIsLocalHost] = useState(true);
   const client = process.env.NEXT_PUBLIC_ADSENSE_CLIENT;
   const resolvedSlot = slot || process.env.NEXT_PUBLIC_ADSENSE_ARTICLE_SLOT;
@@ -33,7 +35,8 @@ export function AdSlot({ slot, className = '', disabled = false }: AdSlotProps) 
     }
   }, []);
 
-  const shouldHide = isLocalHost || !client || !resolvedSlot || disabled || user.isPro;
+  const shouldHide =
+    isLocalHost || !client || !resolvedSlot || disabled || user.isPro || user.isAdmin || !consent.advertising;
 
   useEffect(() => {
     if (shouldHide || pushedRef.current) return;

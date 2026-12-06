@@ -194,13 +194,29 @@ export async function POST(request: NextRequest) {
 
     const created = await db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${auth.user.id}))`);
+
+      const [deficitKey] = await tx
+        .select({ id: apiKeys.id })
+        .from(apiKeys)
+        .where(
+          and(
+            eq(apiKeys.userId, auth.user.id),
+            eq(apiKeys.disabledReason, 'chargeback_deficit')
+          )
+        )
+        .limit(1);
+
+      if (deficitKey) {
+        return { chargebackLocked: true as const };
+      }
+
       const existing = await tx
         .select({ id: apiKeys.id })
         .from(apiKeys)
         .where(and(eq(apiKeys.userId, auth.user.id), eq(apiKeys.isActive, true)));
 
       if (existing.length >= 10) {
-        return null;
+        return { limitReached: true as const };
       }
 
       const [row] = await tx
@@ -231,10 +247,17 @@ export async function POST(request: NextRequest) {
           isActive: apiKeys.isActive,
           createdAt: apiKeys.createdAt,
         });
-      return row;
+      return { row };
     });
 
-    if (!created) {
+    if ('chargebackLocked' in created) {
+      return NextResponse.json(
+        { error: 'Account has an unresolved chargeback deficit and cannot create new API keys.' },
+        { status: 403 }
+      );
+    }
+
+    if ('limitReached' in created || !created.row) {
       return NextResponse.json(
         { error: 'Maximum of 10 active API keys reached. Revoke an unused key first.' },
         { status: 400 }
@@ -242,7 +265,7 @@ export async function POST(request: NextRequest) {
     }
 
     return NextResponse.json(
-      { key: created, rawKey },
+      { key: created.row, rawKey },
       { status: 201, headers: { 'Cache-Control': 'private, no-store' } }
     );
   } catch (err) {
@@ -310,17 +333,19 @@ export async function PATCH(request: NextRequest) {
 
       if (!existingKey) return { notFound: true as const };
 
-      const wantsReactivate = input.isActive === true || input.rotate === true;
+      const touchesStatusOrKey = typeof input.isActive === 'boolean' || input.rotate === true;
+      const userRecoverableReasons = new Set(['manual', 'inactive_account_30d']);
       if (
-        wantsReactivate &&
+        touchesStatusOrKey &&
         existingKey.disabledReason &&
-        existingKey.disabledReason !== 'manual'
+        !userRecoverableReasons.has(existingKey.disabledReason)
       ) {
         return {
-          forbidden: `This key is suspended (${existingKey.disabledReason}) and cannot be reactivated by the user.`,
+          forbidden: `This key is suspended (${existingKey.disabledReason}) and cannot be modified or reactivated by the user.`,
         };
       }
 
+      const wantsReactivate = input.isActive === true || input.rotate === true;
       if (wantsReactivate && !existingKey.isActive) {
         const activeRows = await tx
           .select({ id: apiKeys.id })
@@ -349,7 +374,7 @@ export async function PATCH(request: NextRequest) {
       return { updated };
     });
 
-    if ('notFound' in txResult || !txResult.updated) {
+    if ('notFound' in txResult) {
       return NextResponse.json({ error: 'API key not found.' }, { status: 404 });
     }
     if ('forbidden' in txResult) {
@@ -360,6 +385,9 @@ export async function PATCH(request: NextRequest) {
         { error: 'Maximum of 10 active API keys reached. Revoke an unused key first.' },
         { status: 400 }
       );
+    }
+    if (!txResult.updated) {
+      return NextResponse.json({ error: 'API key not found.' }, { status: 404 });
     }
 
     return NextResponse.json(

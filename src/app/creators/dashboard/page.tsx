@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { buttonVariants } from '@/components/ui/button';
 import { CreatorHeader } from '@/components/creator-header';
+import { LicensingAgreementGate } from '@/components/licensing-agreement-gate';
 import { formatCurrency, formatRelativeTime } from '@/lib/utils';
 import { useAccount } from '@/lib/account-context';
 import { supabase } from '@/lib/supabase';
@@ -148,6 +149,8 @@ export default function CreatorDashboardPage() {
               </span>
             </div>
           </div>
+
+          <LicensingAgreementGate />
 
           {!authLoading && !user.isLoggedIn && (
             <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-400 text-sm flex flex-wrap items-center justify-between gap-3">

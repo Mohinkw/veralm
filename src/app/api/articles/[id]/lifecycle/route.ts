@@ -202,6 +202,12 @@ async function handle(request: NextRequest, { params }: Context) {
         });
         if (rpcErr) return failure();
         if (!data) return NextResponse.json({ error: 'Article is no longer awaiting revision.' }, { status: 409 });
+        await inngest
+          .send({
+            name: 'article/submitted',
+            data: { articleId: id, creatorId, title: nextTitle },
+          })
+          .catch(() => null);
         return NextResponse.json({ ok: true, status: 'pending_review' });
       }
 

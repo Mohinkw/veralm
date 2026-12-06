@@ -169,13 +169,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             {children}
             <CookieConsentBanner />
             <AdSenseScript clientId={adsenseClientId} />
+            <DeferredAnalytics
+              gaMeasurementId={gaMeasurementId}
+              posthogKey={posthogKey}
+              posthogHost={posthogHost}
+            />
           </AccountProvider>
         </ThemeProvider>
-        <DeferredAnalytics
-          gaMeasurementId={gaMeasurementId}
-          posthogKey={posthogKey}
-          posthogHost={posthogHost}
-        />
       </body>
     </html>
   );

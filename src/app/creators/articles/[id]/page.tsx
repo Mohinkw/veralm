@@ -159,7 +159,7 @@ export default function CreatorArticleDetailPage({ params }: { params: Promise<{
         setEditingPublished(false);
         setNotice('Published article updated and queued/indexed.');
       } else if (action === 'withdraw') {
-        setNotice('30-day withdrawal notice recorded.');
+        setNotice('Withdrawal recorded. De-indexing completes within 48 hours.');
       }
 
       await load();
@@ -401,14 +401,14 @@ export default function CreatorArticleDetailPage({ params }: { params: Promise<{
               ) : article.status === 'approved' && article.licensing_status === 'active' ? (
                 <>
                   <p className="text-sm">
-                    Withdrawal takes effect after 30 days. Already-attributed earnings remain payable.
+                    Withdrawal takes effect within 48 hours. Already-attributed earnings remain payable.
                   </p>
                   <Button
                     disabled={busy}
                     onClick={() =>
                       runAction(
                         'withdraw',
-                        'Request withdrawal in 30 days? Already-attributed earnings remain payable.'
+                        'Withdraw this article from AI retrieval (effective within 48 hours)? Already-attributed earnings remain payable.'
                       )
                     }
                   >

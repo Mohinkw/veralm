@@ -204,7 +204,11 @@ export async function POST(request: NextRequest) {
 
     let resolvedDisputeCustomerId: string | null = null;
     let resolvedDisputeInvoiceId: string | null = null;
-    if (event.type === 'charge.dispute.created' && !asString(obj.customer)) {
+    let resolvedSubscriptionId: string | null = asString(obj.subscription);
+    if (
+      (event.type === 'charge.dispute.created' || event.type === 'charge.dispute.closed') &&
+      !asString(obj.customer)
+    ) {
       const disputeChargeId = asString(obj.charge);
       const secretKey = process.env.STRIPE_SECRET_KEY;
       if (disputeChargeId && secretKey) {
@@ -223,6 +227,31 @@ export async function POST(request: NextRequest) {
           }
         } catch (err) {
           console.warn('[Stripe Webhook] Failed to fetch dispute charge details:', err);
+        }
+      }
+    }
+
+    if (
+      (event.type === 'charge.refunded' || event.type === 'charge.dispute.created') &&
+      !resolvedSubscriptionId
+    ) {
+      const effInvoiceId = asString(obj.invoice) || resolvedDisputeInvoiceId;
+      const secretKey = process.env.STRIPE_SECRET_KEY;
+      if (effInvoiceId && secretKey) {
+        try {
+          const invRes = await fetch(
+            `https://api.stripe.com/v1/invoices/${encodeURIComponent(effInvoiceId)}`,
+            {
+              headers: { Authorization: `Bearer ${secretKey}` },
+              signal: AbortSignal.timeout(8_000),
+            }
+          );
+          if (invRes.ok) {
+            const invJson = (await invRes.json()) as StripeObject;
+            resolvedSubscriptionId = asString(invJson.subscription);
+          }
+        } catch (err) {
+          console.warn('[Stripe Webhook] Failed to fetch invoice subscription:', err);
         }
       }
     }
@@ -328,7 +357,7 @@ export async function POST(request: NextRequest) {
               ? (obj.customer_details as StripeObject)
               : null;
           const email = asString(obj.customer_email) || asString(customerDetails?.email);
-          const subscriptionId = asString(obj.subscription);
+          const subscriptionId = resolvedSubscriptionId;
           const billingCycle = metadata.billingCycle === 'annual' ? 'annual' : 'monthly';
           const expiresAt =
             preFetchedExpiresAt ||
@@ -412,7 +441,7 @@ export async function POST(request: NextRequest) {
           const disputeId = event.type === 'charge.dispute.created' ? asString(obj.id) : null;
           const paymentIntentId = asString(obj.payment_intent);
           const invoiceId = asString(obj.invoice) || resolvedDisputeInvoiceId;
-          const subscriptionId = asString(obj.subscription);
+          const subscriptionId = resolvedSubscriptionId;
           const totalRefundedOrDisputed = Math.floor(
             asNumber(obj.amount_refunded) ?? asNumber(obj.amount) ?? 0
           );
@@ -651,6 +680,35 @@ export async function POST(request: NextRequest) {
                       eq(apiKeys.disabledReason, 'chargeback_deficit')
                     )
                   );
+              }
+            } else {
+              const disputeCustomerId = asString(obj.customer) || resolvedDisputeCustomerId;
+              if (disputeCustomerId) {
+                const [disputedUser] = await tx
+                  .select({
+                    id: users.id,
+                    subscriptionStatus: users.subscriptionStatus,
+                    providerSubscriptionId: users.providerSubscriptionId,
+                  })
+                  .from(users)
+                  .where(eq(users.stripeCustomerId, disputeCustomerId))
+                  .limit(1);
+
+                if (disputedUser && disputedUser.subscriptionStatus === 'disputed') {
+                  const restoredExpiry = disputedUser.providerSubscriptionId
+                    ? await fetchSubscriptionPeriodEnd(disputedUser.providerSubscriptionId)
+                    : null;
+                  await updateUserSubscriptionTx(tx, {
+                    userId: disputedUser.id,
+                    customerId: disputeCustomerId,
+                    subscriptionId: disputedUser.providerSubscriptionId,
+                    subscriptionStatus: 'active',
+                    tier: 'pro',
+                    proExpiresAt:
+                      restoredExpiry || new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+                    eventTime,
+                  });
+                }
               }
             }
           }

@@ -8,7 +8,7 @@ import {
   creatorProfiles,
   platformRevenue,
 } from '@/db/schema';
-import { and, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, eq, inArray, notInArray, sql } from 'drizzle-orm';
 import {
   calculateRevenueDistribution,
   type PostRevenueInput,
@@ -72,7 +72,7 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
       const res = await db.execute(sql`
         SELECT COALESCE(SUM(amount_cents), 0)::bigint AS total_cents
         FROM api_credit_transactions
-        WHERE tx_type IN ('topup', 'refund', 'dispute')
+        WHERE tx_type IN ('topup', 'refund', 'dispute', 'adjustment')
           AND to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM') = ${revenuePeriod}
       `);
       const cents = Number((res.rows?.[0] as { total_cents?: string | number } | undefined)?.total_cents ?? 0);
@@ -182,6 +182,7 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
         });
         const combinedGrossRevenue = result.totalGrossAdRevenue + result.totalSubscriptionApiRevenue;
 
+        const closedAt = new Date();
         const [revRow] = await tx
           .insert(platformRevenue)
           .values({
@@ -190,10 +191,11 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
             enterpriseRevenue: apiRevenueUsd.toFixed(4),
             adRevenue: result.totalGrossAdRevenue.toFixed(4),
             grossRevenue: combinedGrossRevenue.toFixed(4),
-            infrastructureCost: result.totalServerCost.toFixed(4),
+            infrastructureCost: infraCost.toFixed(4),
             creatorPool: result.totalCreatorPool.toFixed(4),
             creatorPoolPct: result.creatorPoolPct.toFixed(2),
-            status: 'open',
+            status: 'closed',
+            closedAt,
           })
           .onConflictDoUpdate({
             target: platformRevenue.revenuePeriod,
@@ -202,10 +204,12 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
               enterpriseRevenue: apiRevenueUsd.toFixed(4),
               adRevenue: result.totalGrossAdRevenue.toFixed(4),
               grossRevenue: combinedGrossRevenue.toFixed(4),
-              infrastructureCost: result.totalServerCost.toFixed(4),
+              infrastructureCost: infraCost.toFixed(4),
               creatorPool: result.totalCreatorPool.toFixed(4),
               creatorPoolPct: result.creatorPoolPct.toFixed(2),
-              updatedAt: new Date(),
+              status: 'closed',
+              closedAt,
+              updatedAt: closedAt,
             },
           })
           .returning({ id: platformRevenue.id });
@@ -232,7 +236,7 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
             })
             .onConflictDoUpdate({
               target: [creatorEarnings.creatorId, creatorEarnings.revenuePeriod],
-              where: ne(creatorEarnings.status, 'paid'),
+              where: notInArray(creatorEarnings.status, ['paid', 'pending_payout']),
               set: {
                 totalQueryContributions: c.totalQueryContributions,
                 totalContributionWeight: c.totalContributionWeight.toFixed(6),

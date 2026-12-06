@@ -48,12 +48,16 @@ export function readConsentChoice(): 'accepted' | 'rejected' | null {
 
 export function writeConsentPreferences(prefs: ConsentPreferences) {
   if (typeof window === 'undefined') return;
+  const gpcActive = Boolean((navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl);
+  const effectivePrefs: ConsentPreferences = gpcActive
+    ? { analytics: false, advertising: false }
+    : prefs;
   try {
-    window.localStorage.setItem(CONSENT_STORAGE_KEY, JSON.stringify(prefs));
+    window.localStorage.setItem(CONSENT_STORAGE_KEY, JSON.stringify(effectivePrefs));
     const secureFlag = window.location.protocol === 'https:' ? '; Secure' : '';
-    const summary = prefs.analytics || prefs.advertising ? 'accepted' : 'rejected';
+    const summary = effectivePrefs.analytics || effectivePrefs.advertising ? 'accepted' : 'rejected';
     document.cookie = `veralm_consent=${summary}; Path=/; Max-Age=15552000; SameSite=Lax${secureFlag}`;
-    window.dispatchEvent(new CustomEvent(CONSENT_EVENT, { detail: prefs }));
+    window.dispatchEvent(new CustomEvent(CONSENT_EVENT, { detail: effectivePrefs }));
   } catch {
     // ignore storage failures
   }

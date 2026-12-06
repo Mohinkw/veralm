@@ -1,11 +1,14 @@
 import crypto from 'crypto';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import * as Sentry from '@sentry/nextjs';
+import { and, desc, eq, inArray, lte, sql } from 'drizzle-orm';
 import { db } from '@/db/client';
 import {
   auditLog,
   creatorEarnings,
   creatorPayoutMethods,
   creatorProfiles,
+  payoutBatches,
+  payoutItems,
 } from '@/db/schema';
 
 export interface PayoutExecutionItem {
@@ -67,6 +70,7 @@ async function createStripeConnectTransfer(opts: {
       'Idempotency-Key': opts.idempotencyKey,
     },
     body: params.toString(),
+    signal: AbortSignal.timeout(15_000),
   });
 
   const data = (await res.json()) as { id?: string; error?: { message?: string } };
@@ -85,12 +89,73 @@ export async function executeCreatorPayouts(options?: {
   period?: string;
   actorId?: string;
 }): Promise<PayoutExecutionSummary> {
+  // Reconcile any pending_payout rows that already have a Stripe transfer ID recorded
+  const strandedStripeRows = await db
+    .select({
+      id: creatorEarnings.id,
+      creatorId: creatorEarnings.creatorId,
+      revenuePeriod: creatorEarnings.revenuePeriod,
+      netEarnings: creatorEarnings.creatorNetEarnings,
+      stripeTransferId: creatorEarnings.stripeTransferId,
+    })
+    .from(creatorEarnings)
+    .where(
+      and(
+        eq(creatorEarnings.status, 'pending_payout'),
+        sql`${creatorEarnings.stripeTransferId} IS NOT NULL`
+      )
+    );
+
+  if (strandedStripeRows.length > 0) {
+    const byTransfer = new Map<string, typeof strandedStripeRows>();
+    for (const r of strandedStripeRows) {
+      if (!r.stripeTransferId) continue;
+      const list = byTransfer.get(r.stripeTransferId) ?? [];
+      list.push(r);
+      byTransfer.set(r.stripeTransferId, list);
+    }
+    for (const [transferId, tRows] of byTransfer.entries()) {
+      const tIds = tRows.map((r) => r.id);
+      const tAmount = tRows.reduce((s, r) => s + Number(r.netEarnings || 0), 0);
+      const tCreatorId = tRows[0].creatorId;
+      const tPeriod = tRows.map((r) => r.revenuePeriod).sort().at(-1) ?? tRows[0].revenuePeriod;
+      const now = new Date();
+      try {
+        await db.transaction(async (tx) => {
+          const updated = await tx
+            .update(creatorEarnings)
+            .set({
+              status: 'paid',
+              paidAt: now,
+              payoutReference: transferId,
+              notes: `Reconciled Stripe Connect (${transferId})`,
+              updatedAt: now,
+            })
+            .where(and(inArray(creatorEarnings.id, tIds), eq(creatorEarnings.status, 'pending_payout')))
+            .returning({ id: creatorEarnings.id });
+          if (updated.length > 0) {
+            await tx
+              .update(creatorProfiles)
+              .set({
+                totalLifetimeEarnings: sql`${creatorProfiles.totalLifetimeEarnings} + ${tAmount.toFixed(4)}::numeric`,
+                updatedAt: now,
+              })
+              .where(eq(creatorProfiles.id, tCreatorId));
+          }
+        });
+      } catch (recErr) {
+        Sentry.captureException(recErr);
+        console.error('[Payouts] Failed to reconcile stranded Stripe transfer:', transferId, recErr);
+      }
+    }
+  }
+
   const conditions = [
     inArray(creatorEarnings.status, ['confirmed', 'below_threshold']),
     eq(creatorProfiles.isActive, true),
   ];
   if (options?.period) {
-    conditions.push(eq(creatorEarnings.revenuePeriod, options.period));
+    conditions.push(lte(creatorEarnings.revenuePeriod, options.period));
   }
 
   const rows = await db
@@ -202,11 +267,25 @@ export async function executeCreatorPayouts(options?: {
       continue;
     }
 
-    // Atomic all-or-nothing claim inside a transaction so partial claims roll back cleanly
+    const maskedForClaim = maskIdentifier(defaultMethod?.accountIdentifier || '');
+    const claimSnapshot = defaultMethod
+      ? {
+          methodType,
+          accountIdentifier: defaultMethod.accountIdentifier,
+          maskedAccountIdentifier: maskedForClaim,
+          currency: defaultMethod.currency,
+        }
+      : null;
+
+    // Atomic all-or-nothing claim + snapshot inside a single transaction so partial claims roll back cleanly
     const claimOk = await db.transaction(async (tx) => {
       const claimed = await tx
         .update(creatorEarnings)
-        .set({ status: 'pending_payout', updatedAt: new Date() })
+        .set({
+          status: 'pending_payout',
+          payoutMethodSnapshot: claimSnapshot,
+          updatedAt: new Date(),
+        })
         .where(
           and(
             inArray(creatorEarnings.id, earningIds),
@@ -340,6 +419,30 @@ export async function executeCreatorPayouts(options?: {
             })
             .where(eq(creatorProfiles.id, creatorId));
 
+          const [batch] = await tx
+            .insert(payoutBatches)
+            .values({
+              revenuePeriod: latestPeriod,
+              payoutReference: transferId,
+              settledBy: options?.actorId || null,
+              totalAmountUsd: amountUsd.toFixed(4),
+              itemCount: creatorRows.length,
+            })
+            .returning({ id: payoutBatches.id });
+
+          if (batch) {
+            await tx.insert(payoutItems).values(
+              creatorRows.map((r) => ({
+                batchId: batch.id,
+                earningId: r.earningId,
+                creatorId,
+                amountUsd: Number(r.netEarnings || 0).toFixed(4),
+                methodType,
+                destinationSnapshot: maskedForClaim || destination,
+              }))
+            );
+          }
+
           await tx.insert(auditLog).values({
             actorId: options?.actorId || null,
             actorRole: options?.actorId ? 'superadmin' : 'system',
@@ -372,30 +475,35 @@ export async function executeCreatorPayouts(options?: {
         }
       } catch (transferErr) {
         const msg = transferErr instanceof Error ? transferErr.message : 'Transfer error';
-        if (transferCreatedId) {
-          // Stripe transfer already succeeded; keep rows locked in pending_payout with transfer ID for reconciliation
-          await db
-            .update(creatorEarnings)
-            .set({
-              status: 'pending_payout',
-              stripeTransferId: transferCreatedId,
-              payoutReference: transferCreatedId,
-              notes: `Transfer created (${transferCreatedId}); DB reconciliation pending: ${msg.slice(0, 160)}`,
-              updatedAt: new Date(),
-            })
-            .where(inArray(creatorEarnings.id, earningIds));
-        } else {
-          // Transfer never completed; restore each row's exact prior status
-          for (const r of creatorRows) {
+        try {
+          if (transferCreatedId) {
+            // Stripe transfer already succeeded; keep rows locked in pending_payout with transfer ID for reconciliation
             await db
               .update(creatorEarnings)
               .set({
-                status: r.status,
-                notes: `Transfer retry needed: ${msg.slice(0, 200)}`,
+                status: 'pending_payout',
+                stripeTransferId: transferCreatedId,
+                payoutReference: transferCreatedId,
+                notes: `Transfer created (${transferCreatedId}); DB reconciliation pending: ${msg.slice(0, 160)}`,
                 updatedAt: new Date(),
               })
-              .where(eq(creatorEarnings.id, r.earningId));
+              .where(inArray(creatorEarnings.id, earningIds));
+          } else {
+            // Transfer never completed; restore each row's exact prior status
+            for (const r of creatorRows) {
+              await db
+                .update(creatorEarnings)
+                .set({
+                  status: r.status,
+                  notes: `Transfer retry needed: ${msg.slice(0, 200)}`,
+                  updatedAt: new Date(),
+                })
+                .where(eq(creatorEarnings.id, r.earningId));
+            }
           }
+        } catch (fallbackDbErr) {
+          Sentry.captureException(fallbackDbErr);
+          console.error('[Payouts] Failed to persist transfer error fallback state:', fallbackDbErr);
         }
 
         skippedCount += creatorRows.length;

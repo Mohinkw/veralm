@@ -521,7 +521,8 @@ Guidelines:
 4. Minimal-Paraphrase Fidelity & Citations: When citing a <verified_source>, preserve the author's original wording, phrasing, numbers, terminology, code snippets, and math notation as closely as possible—use direct quotes or near-verbatim clauses with inline [1], [2] citations right after the relevant sentence or clause (e.g. "7,420 shards [1]"). Do NOT rewrite or paraphrase an entire article into generic AI prose; change only what is strictly necessary to directly answer the user's question or connect multiple sources smoothly.
 5. Tone: Sound confident, natural, and concise—no robotic filler ("Based on the provided sources...").${deepInstruction}${regionLine}`;
 
-    const userPrompt = `Question: ${query}\n\nVerified Knowledge Vault Sources:\n${context}`;
+    const safeQuery = escapeSourceTag(query);
+    const userPrompt = `<user_query>\n${safeQuery}\n</user_query>\n\nVerified Knowledge Vault Sources:\n${context}`;
     return { systemPrompt, userPrompt, temperature: 0.08, maxOutputTokens: options?.deepMode ? 3200 : 2000 };
   }
 
@@ -540,7 +541,7 @@ Guidelines:
 export async function synthesizeSearchAnswer(
   query: string,
   vaultResults: SearchVaultRow[],
-  options?: { history?: ChatTurn[]; regionHint?: string | null; deepMode?: boolean }
+  options?: { history?: ChatTurn[]; regionHint?: string | null; deepMode?: boolean; signal?: AbortSignal }
 ): Promise<{
   answer: string;
   aiSource: string;
@@ -568,6 +569,7 @@ export async function synthesizeSearchAnswer(
   const result = await generateChatAnswer(systemPrompt, userPrompt, temperature, {
     history: options?.history,
     maxOutputTokens,
+    signal: options?.signal,
   });
   return {
     answer: result.answer,
@@ -580,7 +582,7 @@ export async function synthesizeSearchAnswer(
 export async function* synthesizeSearchAnswerStream(
   query: string,
   vaultResults: SearchVaultRow[],
-  options?: { history?: ChatTurn[]; regionHint?: string | null; deepMode?: boolean }
+  options?: { history?: ChatTurn[]; regionHint?: string | null; deepMode?: boolean; signal?: AbortSignal }
 ): AsyncGenerator<ChatStreamChunk, void, unknown> {
   if (!hasAnyAI()) {
     const res = await synthesizeSearchAnswer(query, vaultResults, options);
@@ -597,5 +599,6 @@ export async function* synthesizeSearchAnswerStream(
   yield* generateChatAnswerStream(systemPrompt, userPrompt, temperature, {
     history: options?.history,
     maxOutputTokens,
+    signal: options?.signal,
   });
 }

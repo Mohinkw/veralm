@@ -217,7 +217,7 @@ export default function CreatorLandingPage() {
                   2
                 </div>
                 <h4 className="font-semibold text-base mb-1">Sign Agreement</h4>
-                <p className="text-xs text-muted-foreground">Cryptographically sign the exclusive AI search licensing agreement.</p>
+                <p className="text-xs text-muted-foreground">Cryptographically sign the non-exclusive AI search licensing agreement.</p>
               </div>
 
               <div className="text-center p-4">
@@ -371,7 +371,7 @@ export default function CreatorLandingPage() {
 
       {/* Footer */}
       <footer className="py-8 text-center text-xs text-muted-foreground border-t border-border">
-        © 2026 VeraLM Inc. AI-Powered Exclusive Content Publishing & Knowledge Search Platform.
+        © 2026 VeraLM Inc. AI-Powered Verified Content Publishing & Knowledge Search Platform.
       </footer>
     </div>
   );

@@ -11,7 +11,7 @@ const pool = new Pool({
   ssl: caCert
     ? { ca: caCert, rejectUnauthorized: true }
     : process.env.NODE_ENV === 'production'
-      ? { rejectUnauthorized: false }
+      ? { rejectUnauthorized: true }
       : false,
   max: Number(process.env.PG_POOL_MAX ?? 5) || 5,
   idleTimeoutMillis: 10_000,

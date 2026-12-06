@@ -25,6 +25,7 @@ export const verifyArticle = inngest.createFunction(
           content: articles.content,
           status: articles.status,
           versionNumber: articles.versionNumber,
+          licensingAgreementId: articles.licensingAgreementId,
           qualityScore: articles.compositeQualityScore,
           categoryName: categories.name,
           authorName: creatorProfiles.displayName,
@@ -44,7 +45,7 @@ export const verifyArticle = inngest.createFunction(
       });
 
       const nextStatus =
-        audit.verdict === 'approved'
+        audit.verdict === 'approved' && Boolean(article.licensingAgreementId)
           ? 'approved'
           : audit.verdict === 'revision_requested'
             ? 'requires_revision'

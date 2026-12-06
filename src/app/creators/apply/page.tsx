@@ -123,10 +123,10 @@ export default function CreatorApplyPage() {
           <div className="inline-flex items-center justify-center w-20 h-20 rounded-full bg-green-100 mb-6">
             <CheckCircle className="h-10 w-10 text-green-600" />
           </div>
-          <h1 className="text-3xl font-bold mb-4">Application Submitted!</h1>
+          <h1 className="text-3xl font-bold mb-4">Check Your Email to Verify!</h1>
           <p className="text-muted-foreground mb-8">
-            Thank you for applying to join VeraLM as a creator. Our team will review your application 
-            and get back to you within 3-5 business days.
+            We sent a verification link to your email address. Click the link within 24 hours to verify
+            your application and activate your VeraLM creator account.
           </p>
           <Button onClick={() => window.location.href = '/'} size="lg">
             Return Home
@@ -369,8 +369,8 @@ export default function CreatorApplyPage() {
                       <div>
                         <p className="font-medium">I agree to the <a href="/licensing" target="_blank" rel="noopener" className="text-primary hover:underline">Creator Licensing Agreement</a> *</p>
                         <p className="text-sm text-muted-foreground mt-1">
-                          Granting VeraLM exclusive AI search retrieval rights for my approved articles. 
-                          I retain all other rights including publication, syndication, and adaptation.
+                          Granting VeraLM non-exclusive AI search retrieval and synthesis rights for my approved articles. 
+                          I retain full copyright and all other publication, syndication, and adaptation rights.
                         </p>
                       </div>
                     </label>
@@ -383,19 +383,19 @@ export default function CreatorApplyPage() {
                   <dl className="space-y-3 text-sm">
                     <div className="flex flex-wrap justify-between gap-2">
                       <dt className="text-muted-foreground">Rights Granted</dt>
-                      <dd className="font-medium">Exclusive AI search retrieval only</dd>
+                      <dd className="font-medium">Non-exclusive AI search retrieval &amp; synthesis</dd>
                     </div>
                     <div className="flex flex-wrap justify-between gap-2">
                       <dt className="text-muted-foreground">You Retain</dt>
-                      <dd className="font-medium">All publication, syndication, adaptation rights</dd>
+                      <dd className="font-medium">Full copyright, publication, syndication &amp; adaptation rights</dd>
                     </div>
                     <div className="flex flex-wrap justify-between gap-2">
                       <dt className="text-muted-foreground">Duration</dt>
-                      <dd className="font-medium">6-24 months per article, renewable</dd>
+                      <dd className="font-medium">Ongoing until withdrawn by creator</dd>
                     </div>
                     <div className="flex flex-wrap justify-between gap-2">
                       <dt className="text-muted-foreground">Withdrawal</dt>
-                      <dd className="font-medium">30 days notice, earned revenue paid</dd>
+                      <dd className="font-medium">48-hour SLA, already-attributed revenue paid</dd>
                     </div>
                     <div className="flex flex-wrap justify-between gap-2">
                       <dt className="text-muted-foreground">Royalty Share</dt>

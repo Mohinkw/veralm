@@ -130,7 +130,7 @@ export default async function CategoriesPage() {
             Browse Verified Knowledge
           </h1>
           <p className="text-muted-foreground max-w-2xl mx-auto text-base sm:text-lg">
-            Discover peer-reviewed articles submitted by industry experts, licensed exclusively for AI answer synthesis.
+            Discover peer-reviewed articles submitted by industry experts, licensed for AI answer synthesis with source attribution.
           </p>
         </div>
       </section>
@@ -212,7 +212,7 @@ export default async function CategoriesPage() {
 
       {/* Footer */}
       <footer className="py-8 px-4 text-center text-xs text-muted-foreground border-t border-border">
-        © 2026 VeraLM Inc. AI-Powered Exclusive Content Publishing & Knowledge Search Platform.
+        © 2026 VeraLM Inc. AI-Powered Verified Content Publishing & Knowledge Search Platform.
       </footer>
     </div>
   );

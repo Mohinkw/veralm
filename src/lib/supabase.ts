@@ -1,7 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 
-const DEFAULT_SUPABASE_URL = 'https://yabkgewlphzovqdwuihd.supabase.co';
-const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_yqWU2uJREvONK_Mr8yX-1Q_kVp659fE';
+const DEV_FALLBACK_URL = 'http://127.0.0.1:54321';
+const DEV_FALLBACK_ANON_KEY = 'anon-dev-placeholder';
 
 function resolveSupabaseUrl(strictRuntime = false): string {
   const raw = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || process.env.SUPABASE_URL?.trim();
@@ -17,16 +17,16 @@ function resolveSupabaseUrl(strictRuntime = false): string {
     if (strictRuntime && process.env.NODE_ENV === 'production') {
       throw new Error('[Supabase] NEXT_PUBLIC_SUPABASE_URL must be a valid HTTP or HTTPS URL.');
     }
-    console.warn('[Supabase] Invalid NEXT_PUBLIC_SUPABASE_URL in env; using fallback URL.');
+    console.warn('[Supabase] Invalid NEXT_PUBLIC_SUPABASE_URL in env; using local dev fallback.');
   } else if (strictRuntime && process.env.NODE_ENV === 'production') {
-    console.warn('[Supabase] NEXT_PUBLIC_SUPABASE_URL is not set; falling back to default project URL.');
+    throw new Error('[Supabase] NEXT_PUBLIC_SUPABASE_URL is required in production.');
   }
-  return DEFAULT_SUPABASE_URL;
+  return DEV_FALLBACK_URL;
 }
 
 // Never throw at module-import time so Next.js build-time "Collecting page data" succeeds
 const supabaseUrl = resolveSupabaseUrl(false);
-const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() || DEFAULT_SUPABASE_ANON_KEY;
+const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() || DEV_FALLBACK_ANON_KEY;
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {

@@ -36,11 +36,16 @@ export async function requireUser(request: NextRequest): Promise<Fail | { db: Db
     const { data: { user }, error } = await db.auth.getUser(token);
     if (error || !user) return { error: NextResponse.json({ error: 'Invalid session.' }, { status: 401 }) };
 
-    const { data: accountRow } = await db
+    const { data: accountRow, error: accountErr } = await db
       .from('users')
       .select('is_active')
       .eq('id', user.id)
       .maybeSingle();
+
+    if (accountErr) {
+      console.error('[requireUser] Account status lookup failed:', accountErr);
+      return { error: NextResponse.json({ error: 'Authentication service unavailable.' }, { status: 500 }) };
+    }
 
     if (accountRow && accountRow.is_active === false) {
       return { error: NextResponse.json({ error: 'Account disabled.' }, { status: 403 }) };

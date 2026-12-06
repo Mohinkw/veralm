@@ -321,6 +321,7 @@ export async function POST(request: NextRequest) {
               history: safeHistory,
               regionHint,
               deepMode,
+              signal: request.signal,
             })) {
               if (chunk.type === 'delta') {
                 controller.enqueue(encodeSseEvent('delta', { text: chunk.text }));
@@ -426,7 +427,7 @@ export async function POST(request: NextRequest) {
     const synthesized = await synthesizeSearchAnswer(
       cleanQuery,
       vaultResults,
-      { history: safeHistory, regionHint, deepMode }
+      { history: safeHistory, regionHint, deepMode, signal: request.signal }
     );
     const filtered = filterAndRenumberCitedSources(synthesized.answer, vaultResults);
     const answer = filtered.answer;

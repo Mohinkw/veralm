@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Script from 'next/script';
+import { useAccount } from '@/lib/account-context';
 import { CONSENT_EVENT, readConsentPreferences, type ConsentPreferences } from './cookie-consent';
 
 const INTERACTION_EVENTS = ['pointerdown', 'keydown', 'touchstart', 'scroll'] as const;
@@ -13,6 +14,13 @@ export function useConsentState(): ConsentPreferences {
     const initial = readConsentPreferences();
     if (initial) setPrefs(initial);
     const handler = (ev: Event) => {
+      const gpcActive = Boolean(
+        (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl
+      );
+      if (gpcActive) {
+        setPrefs({ analytics: false, advertising: false });
+        return;
+      }
       const detail = (ev as CustomEvent<ConsentPreferences>).detail;
       if (detail && typeof detail.analytics === 'boolean') {
         setPrefs(detail);
@@ -90,8 +98,28 @@ export function DeferredAnalytics({
 }) {
   const ready = useDeferredThirdPartyReady(3800);
   const consented = useAnalyticsConsent();
+  const { user } = useAccount();
+  const allowTracking = ready && consented && !user.isPro && !user.isAdmin;
 
-  if (!ready || !consented) {
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const win = window as unknown as Record<string, unknown> & {
+      posthog?: { opt_out_capturing?: () => void; opt_in_capturing?: () => void };
+    };
+    if (!consented || user.isPro || user.isAdmin) {
+      if (gaMeasurementId) {
+        win[`ga-disable-${gaMeasurementId}`] = true;
+      }
+      win.posthog?.opt_out_capturing?.();
+    } else {
+      if (gaMeasurementId) {
+        win[`ga-disable-${gaMeasurementId}`] = false;
+      }
+      win.posthog?.opt_in_capturing?.();
+    }
+  }, [consented, gaMeasurementId, user.isPro, user.isAdmin]);
+
+  if (!allowTracking) {
     return null;
   }
 

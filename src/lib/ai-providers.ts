@@ -8,7 +8,7 @@
 
 import { GoogleGenerativeAI } from "@google/generative-ai";
 
-const DEFAULT_GEMINI_MODEL = process.env.GOOGLE_AI_MODEL || "gemini-flash-lite-latest";
+const DEFAULT_GEMINI_MODEL = process.env.GOOGLE_AI_MODEL || "gemini-2.5-flash-lite";
 const GEMINI_EMBED_MODEL = process.env.GOOGLE_EMBEDDING_MODEL || "gemini-embedding-001";
 const EMBEDDING_DIMENSIONS = 1536;
 
@@ -217,13 +217,16 @@ export async function generateChatAnswer(
 
           if (answer && answer.trim()) {
             const finishReason = result.response.candidates?.[0]?.finishReason;
-            const isMaxTokenCut = finishReason === "MAX_TOKENS";
+            const isBadFinish =
+              finishReason === "MAX_TOKENS" ||
+              finishReason === "SAFETY" ||
+              finishReason === "RECITATION";
             currentKeyCursor = (keyIndex + 1) % totalKeys;
             return {
               answer: answer.trim(),
               modelUsed: modelName,
               source: "gemini",
-              truncated: Boolean(options?.signal?.aborted) || isMaxTokenCut,
+              truncated: Boolean(options?.signal?.aborted) || isBadFinish,
             };
           }
         } catch (err: unknown) {

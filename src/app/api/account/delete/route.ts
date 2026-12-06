@@ -1,18 +1,25 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { db } from '@/db/client';
 import {
   apiKeys,
+  articleEmbeddings,
+  articleRatings,
+  articles,
   auditLog,
+  contactSubmissions,
   conversations,
+  creatorApplications,
   creatorPayoutMethods,
   creatorProfiles,
   searchQueries,
+  sharedAnswers,
   users,
 } from '@/db/schema';
 import { requireUser } from '@/lib/auth/request';
 import { createServerClient } from '@/lib/supabase';
 import { isRateLimited } from '@/lib/rate-limit';
+import { invalidateQueryCacheForArticle } from '@/lib/ai';
 
 /**
  * POST /api/account/delete
@@ -91,20 +98,21 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // 2. Delete Supabase Auth identity first so failed auth deletion aborts before reporting success
-    const { error: authDelError } = await createServerClient().auth.admin.deleteUser(userId);
-    if (authDelError && !/not\s*found/i.test(authDelError.message || '')) {
-      console.error('[Account Delete] Auth user delete failed:', authDelError.message);
-      return NextResponse.json(
-        { error: 'Could not complete authentication identity deletion. Please try again.' },
-        { status: 502 }
-      );
-    }
+    const userEmail = auth.user.email?.trim().toLowerCase() ?? null;
+    const withdrawnArticleIds: string[] = [];
 
-    // 3. Purge personal tables & scrub PII inside a single DB transaction
+    // 2. Purge personal tables, withdraw articles/embeddings, & scrub PII inside a single DB transaction FIRST
+    //    (so if DB fails transiently, the user can still re-authenticate and retry).
     await db.transaction(async (tx) => {
+      const now = new Date();
       await tx.delete(conversations).where(eq(conversations.userId, userId));
       await tx.delete(apiKeys).where(eq(apiKeys.userId, userId));
+      await tx.delete(articleRatings).where(eq(articleRatings.userId, userId));
+      await tx.delete(sharedAnswers).where(eq(sharedAnswers.createdBy, userId));
+      if (userEmail) {
+        await tx.delete(creatorApplications).where(eq(creatorApplications.email, userEmail));
+        await tx.delete(contactSubmissions).where(eq(contactSubmissions.email, userEmail));
+      }
       await tx
         .update(searchQueries)
         .set({ queryText: '[deleted]', responseText: null, userId: null })
@@ -117,6 +125,25 @@ export async function POST(request: NextRequest) {
         .limit(1);
 
       if (profile) {
+        const creatorArticles = await tx
+          .select({ id: articles.id })
+          .from(articles)
+          .where(eq(articles.creatorId, profile.id));
+
+        if (creatorArticles.length > 0) {
+          const articleIds = creatorArticles.map((a) => a.id);
+          withdrawnArticleIds.push(...articleIds);
+          await tx
+            .update(articles)
+            .set({
+              licensingStatus: 'withdrawn',
+              withdrawalEffectiveAt: now,
+              updatedAt: now,
+            })
+            .where(inArray(articles.id, articleIds));
+          await tx.delete(articleEmbeddings).where(inArray(articleEmbeddings.articleId, articleIds));
+        }
+
         await tx.delete(creatorPayoutMethods).where(eq(creatorPayoutMethods.creatorId, profile.id));
         await tx
           .update(creatorProfiles)
@@ -136,7 +163,7 @@ export async function POST(request: NextRequest) {
             taxCountry: null,
             taxId: null,
             isActive: false,
-            updatedAt: new Date(),
+            updatedAt: now,
           })
           .where(eq(creatorProfiles.id, profile.id));
       }
@@ -152,7 +179,7 @@ export async function POST(request: NextRequest) {
           stripeCustomerId: null,
           providerSubscriptionId: null,
           proExpiresAt: null,
-          updatedAt: new Date(),
+          updatedAt: now,
         })
         .where(eq(users.id, userId));
 
@@ -164,6 +191,22 @@ export async function POST(request: NextRequest) {
         entityId: userId,
       });
     });
+
+    if (withdrawnArticleIds.length > 0) {
+      await Promise.allSettled(
+        withdrawnArticleIds.map((articleId) => invalidateQueryCacheForArticle(articleId))
+      );
+    }
+
+    // 3. Delete Supabase Auth identity after DB scrub succeeds
+    const { error: authDelError } = await createServerClient().auth.admin.deleteUser(userId);
+    if (authDelError && !/not\s*found/i.test(authDelError.message || '')) {
+      console.error('[Account Delete] Auth user delete failed:', authDelError.message);
+      return NextResponse.json(
+        { error: 'Account data was scrubbed, but authentication identity deletion failed. Please retry or contact support.' },
+        { status: 502 }
+      );
+    }
 
     const res = NextResponse.json({ deleted: true });
     res.cookies.delete('veralm_reader_uid');

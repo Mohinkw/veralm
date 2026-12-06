@@ -25,6 +25,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { MarkdownRenderer } from '@/components/markdown-renderer';
+import { LicensingAgreementGate } from '@/components/licensing-agreement-gate';
 import { calculateReadingTime, sanitizeHttpUrl } from '@/lib/utils';
 import { supabase } from '@/lib/supabase';
 
@@ -284,7 +285,7 @@ export default function NewArticlePage() {
             <div>
               <h1 className="text-2xl font-bold tracking-tight">Create Knowledge Article</h1>
               <p className="text-xs text-muted-foreground">
-                Publish verified intelligence to train and ground the VeraLM AI Model.
+                Publish verified intelligence to ground the VeraLM AI Knowledge Vault.
               </p>
             </div>
           </div>
@@ -315,6 +316,8 @@ export default function NewArticlePage() {
             </Button>
           </div>
         </div>
+
+        <LicensingAgreementGate />
 
         {/* Status Alerts */}
         {error && (

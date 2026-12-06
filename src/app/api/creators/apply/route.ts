@@ -186,6 +186,47 @@ export async function GET(request: NextRequest) {
       .maybeSingle();
 
     if (existingUser) {
+      const slugBase = generateSlug(app.fullName) || 'creator';
+      const slug = `${slugBase}-${existingUser.id.slice(0, 8)}`;
+
+      const { data: existingProfile } = await supabase
+        .from('creator_profiles')
+        .upsert(
+          {
+            user_id: existingUser.id,
+            display_name: app.fullName,
+            slug,
+            bio: app.bio,
+            country: app.country,
+            website_url: app.websiteUrl,
+            primary_categories: app.primaryCategories,
+            qualifications: app.qualifications,
+            years_of_experience: app.yearsOfExperience,
+            onboarding_completed: true,
+            agreed_to_terms_at: now.toISOString(),
+          },
+          { onConflict: 'user_id' }
+        )
+        .select('id')
+        .single();
+
+      if (existingProfile) {
+        await supabase
+          .from('licensing_agreements')
+          .update({ is_current: false })
+          .eq('creator_id', existingProfile.id)
+          .eq('is_current', true);
+
+        await supabase.from('licensing_agreements').insert({
+          creator_id: existingProfile.id,
+          agreement_version: app.agreementVersion,
+          agreement_text_hash: app.agreementTextHash,
+          ip_address: app.ipAddress,
+          user_agent: app.userAgent,
+          is_current: true,
+        });
+      }
+
       await db
         .update(creatorApplications)
         .set({ status: 'completed', verifiedAt: now })
