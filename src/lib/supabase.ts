@@ -4,7 +4,7 @@ const DEFAULT_SUPABASE_URL = 'https://yabkgewlphzovqdwuihd.supabase.co';
 const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_yqWU2uJREvONK_Mr8yX-1Q_kVp659fE';
 
 function resolveSupabaseUrl(strictRuntime = false): string {
-  const raw = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  const raw = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || process.env.SUPABASE_URL?.trim();
   if (raw) {
     try {
       const parsed = new URL(raw);
@@ -18,8 +18,8 @@ function resolveSupabaseUrl(strictRuntime = false): string {
       throw new Error('[Supabase] NEXT_PUBLIC_SUPABASE_URL must be a valid HTTP or HTTPS URL.');
     }
     console.warn('[Supabase] Invalid NEXT_PUBLIC_SUPABASE_URL in env; using fallback URL.');
-  } else if (strictRuntime && process.env.NODE_ENV === 'production' && process.env.NEXT_PHASE !== 'phase-production-build') {
-    throw new Error('[Supabase] NEXT_PUBLIC_SUPABASE_URL is required in production.');
+  } else if (strictRuntime && process.env.NODE_ENV === 'production') {
+    console.warn('[Supabase] NEXT_PUBLIC_SUPABASE_URL is not set; falling back to default project URL.');
   }
   return DEFAULT_SUPABASE_URL;
 }

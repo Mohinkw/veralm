@@ -31,11 +31,16 @@ export function bearerToken(request: NextRequest) {
 export async function requireUser(request: NextRequest): Promise<Fail | { db: Db; user: { id: string; email: string | null; fullName?: string | null } }> {
   const token = bearerToken(request);
   if (!token) return { error: NextResponse.json({ error: 'Sign in required.' }, { status: 401 }) };
-  const db = createServerClient();
-  const { data: { user }, error } = await db.auth.getUser(token);
-  if (error || !user) return { error: NextResponse.json({ error: 'Invalid session.' }, { status: 401 }) };
-  const fullName = typeof user.user_metadata?.full_name === 'string' ? user.user_metadata.full_name : null;
-  return { db, user: { id: user.id, email: user.email ?? null, fullName } };
+  try {
+    const db = createServerClient();
+    const { data: { user }, error } = await db.auth.getUser(token);
+    if (error || !user) return { error: NextResponse.json({ error: 'Invalid session.' }, { status: 401 }) };
+    const fullName = typeof user.user_metadata?.full_name === 'string' ? user.user_metadata.full_name : null;
+    return { db, user: { id: user.id, email: user.email ?? null, fullName } };
+  } catch (err) {
+    console.error('[requireUser] Auth error:', err);
+    return { error: NextResponse.json({ error: 'Authentication service unavailable.' }, { status: 500 }) };
+  }
 }
 
 export async function requireCreator(request: NextRequest) {
