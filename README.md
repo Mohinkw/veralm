@@ -54,13 +54,12 @@ cp .env.example .env.local
 ```
 
 ### 4. Run database migrations
-Execute the SQL migrations in `/supabase/migrations/` on your Supabase PostgreSQL instance:
+Execute all numbered SQL migrations in `/supabase/migrations/` in strict ascending order (`001` through `019`) on your Supabase PostgreSQL instance:
 ```bash
-# 001_initial_schema.sql
-# 002_hybrid_search_function.sql
-# 003_article_lifecycle.sql
-# 004_enhanced_search.sql
-# 005_creator_licensing.sql
+for f in supabase/migrations/[0-9]*.sql; do
+  echo "Applying $f"
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"
+done
 ```
 
 ### 5. Start the development server

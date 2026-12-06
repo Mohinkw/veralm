@@ -42,3 +42,9 @@ next-env.d.ts
 *.pem
 .idea/
 .vscode/
+
+# Generated marketing media binaries
+marketing/**/raw/
+marketing/**/*.mp4
+marketing/**/*.webm
+marketing/**/*.mp3

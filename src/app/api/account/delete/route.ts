@@ -7,6 +7,7 @@ import {
   conversations,
   creatorPayoutMethods,
   creatorProfiles,
+  searchQueries,
   users,
 } from '@/db/schema';
 import { requireUser } from '@/lib/auth/request';
@@ -66,6 +67,10 @@ export async function POST(request: NextRequest) {
     await db.transaction(async (tx) => {
       await tx.delete(conversations).where(eq(conversations.userId, userId));
       await tx.delete(apiKeys).where(eq(apiKeys.userId, userId));
+      await tx
+        .update(searchQueries)
+        .set({ queryText: '[deleted]', responseText: null, userId: null })
+        .where(eq(searchQueries.userId, userId));
 
       const [profile] = await tx
         .select({ id: creatorProfiles.id })

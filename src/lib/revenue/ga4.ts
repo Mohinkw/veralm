@@ -93,7 +93,12 @@ async function getGoogleAccessToken(creds: ServiceAccountCredentials): Promise<s
 export function extractArticleSlugFromPath(pagePath: string): string | null {
   const cleanPath = pagePath.split('?')[0].split('#')[0];
   const match = cleanPath.match(/^\/articles\/([^/]+)/);
-  return match?.[1] ? decodeURIComponent(match[1]) : null;
+  if (!match?.[1]) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
 }
 
 /**
@@ -112,58 +117,69 @@ export async function fetchGa4ArticleRevenue(opts: {
 
   const accessToken = await getGoogleAccessToken(creds);
   const url = `https://analyticsdata.googleapis.com/v1beta/properties/${encodeURIComponent(opts.propertyId)}:runReport`;
+  const pageSize = 10000;
+  const maxPages = 10;
+  const aggregated = new Map<string, Ga4ArticleRevenueRow>();
 
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      dateRanges: [{ startDate: opts.startDate, endDate: opts.endDate }],
-      dimensions: [{ name: 'pagePath' }],
-      metrics: [{ name: 'screenPageViews' }, { name: 'totalAdRevenue' }],
-      dimensionFilter: {
-        filter: {
-          fieldName: 'pagePath',
-          stringFilter: {
-            matchType: 'BEGINS_WITH',
-            value: '/articles/',
+  for (let page = 0; page < maxPages; page++) {
+    const offset = page * pageSize;
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        dateRanges: [{ startDate: opts.startDate, endDate: opts.endDate }],
+        dimensions: [{ name: 'pagePath' }],
+        metrics: [{ name: 'screenPageViews' }, { name: 'totalAdRevenue' }],
+        dimensionFilter: {
+          filter: {
+            fieldName: 'pagePath',
+            stringFilter: {
+              matchType: 'BEGINS_WITH',
+              value: '/articles/',
+            },
           },
         },
-      },
-      limit: 10000,
-    }),
-  });
+        limit: pageSize,
+        offset,
+      }),
+      signal: AbortSignal.timeout(15_000),
+    });
 
-  const data = (await response.json()) as {
-    rows?: Array<{
-      dimensionValues?: Array<{ value?: string }>;
-      metricValues?: Array<{ value?: string }>;
-    }>;
-    error?: { message?: string };
-  };
+    const data = (await response.json()) as {
+      rows?: Array<{
+        dimensionValues?: Array<{ value?: string }>;
+        metricValues?: Array<{ value?: string }>;
+      }>;
+      rowCount?: number;
+      error?: { message?: string };
+    };
 
-  if (!response.ok) {
-    throw new Error(data.error?.message || `GA4 runReport failed (${response.status})`);
-  }
-
-  const aggregated = new Map<string, Ga4ArticleRevenueRow>();
-  for (const row of data.rows ?? []) {
-    const pagePath = row.dimensionValues?.[0]?.value ?? '';
-    const slug = extractArticleSlugFromPath(pagePath);
-    if (!slug) continue;
-
-    const views = Number(row.metricValues?.[0]?.value ?? 0) || 0;
-    const adRevenue = Number(row.metricValues?.[1]?.value ?? 0) || 0;
-
-    const existing = aggregated.get(slug);
-    if (existing) {
-      existing.views += views;
-      existing.adRevenue += adRevenue;
-    } else {
-      aggregated.set(slug, { slug, views, adRevenue });
+    if (!response.ok) {
+      throw new Error(data.error?.message || `GA4 runReport failed (${response.status})`);
     }
+
+    const rows = data.rows ?? [];
+    for (const row of rows) {
+      const pagePath = row.dimensionValues?.[0]?.value ?? '';
+      const slug = extractArticleSlugFromPath(pagePath);
+      if (!slug) continue;
+
+      const views = Number(row.metricValues?.[0]?.value ?? 0) || 0;
+      const adRevenue = Number(row.metricValues?.[1]?.value ?? 0) || 0;
+
+      const existing = aggregated.get(slug);
+      if (existing) {
+        existing.views += views;
+        existing.adRevenue += adRevenue;
+      } else {
+        aggregated.set(slug, { slug, views, adRevenue });
+      }
+    }
+
+    if (rows.length < pageSize) break;
   }
 
   return Array.from(aggregated.values());
