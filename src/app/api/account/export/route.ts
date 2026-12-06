@@ -1,16 +1,30 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { eq } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
 import { db } from '@/db/client';
 import {
+  apiCreditTransactions,
   apiKeys,
+  articleRatings,
   articles,
+  conversationMessages,
   conversations,
   creatorEarnings,
+  creatorPayoutMethods,
   creatorProfiles,
+  searchQueries,
   users,
 } from '@/db/schema';
 import { requireUser } from '@/lib/auth/request';
 import { isRateLimited } from '@/lib/rate-limit';
+
+function maskPayoutId(id: string): string {
+  if (!id) return '***';
+  if (id.includes('@')) {
+    const [local, domain] = id.split('@');
+    return `${local.slice(0, 2)}***@${domain}`;
+  }
+  return id.length <= 4 ? '****' : `•••• ${id.slice(-4)}`;
+}
 
 export async function GET(request: NextRequest) {
   const auth = await requireUser(request);
@@ -45,65 +59,162 @@ export async function GET(request: NextRequest) {
         websiteUrl: creatorProfiles.websiteUrl,
         primaryCategories: creatorProfiles.primaryCategories,
         reputationTier: creatorProfiles.reputationTier,
+        taxCountry: creatorProfiles.taxCountry,
+        taxId: creatorProfiles.taxId,
         createdAt: creatorProfiles.createdAt,
       })
       .from(creatorProfiles)
       .where(eq(creatorProfiles.userId, auth.user.id))
       .limit(1);
 
-    const userArticles = profile
-      ? await db
-          .select({
-            id: articles.id,
-            title: articles.title,
-            slug: articles.slug,
-            status: articles.status,
-            createdAt: articles.createdAt,
-          })
-          .from(articles)
-          .where(eq(articles.creatorId, profile.id))
-      : [];
+    const [
+      userArticles,
+      userEarnings,
+      userPayoutMethods,
+      userConversations,
+      userConvMessages,
+      userSearchQueries,
+      userApiKeys,
+      userWalletTxs,
+      userRatings,
+    ] = await Promise.all([
+      profile
+        ? db
+            .select({
+              id: articles.id,
+              title: articles.title,
+              slug: articles.slug,
+              excerpt: articles.excerpt,
+              content: articles.content,
+              status: articles.status,
+              licensingStatus: articles.licensingStatus,
+              createdAt: articles.createdAt,
+            })
+            .from(articles)
+            .where(eq(articles.creatorId, profile.id))
+        : Promise.resolve([]),
+      profile
+        ? db
+            .select({
+              revenuePeriod: creatorEarnings.revenuePeriod,
+              creatorNetEarnings: creatorEarnings.creatorNetEarnings,
+              status: creatorEarnings.status,
+              paidAt: creatorEarnings.paidAt,
+            })
+            .from(creatorEarnings)
+            .where(eq(creatorEarnings.creatorId, profile.id))
+        : Promise.resolve([]),
+      profile
+        ? db
+            .select({
+              id: creatorPayoutMethods.id,
+              methodType: creatorPayoutMethods.methodType,
+              label: creatorPayoutMethods.label,
+              accountIdentifier: creatorPayoutMethods.accountIdentifier,
+              currency: creatorPayoutMethods.currency,
+              isDefault: creatorPayoutMethods.isDefault,
+            })
+            .from(creatorPayoutMethods)
+            .where(eq(creatorPayoutMethods.creatorId, profile.id))
+        : Promise.resolve([]),
+      db
+        .select({
+          id: conversations.id,
+          title: conversations.title,
+          createdAt: conversations.createdAt,
+        })
+        .from(conversations)
+        .where(eq(conversations.userId, auth.user.id)),
+      db
+        .select({
+          id: conversationMessages.id,
+          conversationId: conversationMessages.conversationId,
+          role: conversationMessages.role,
+          content: conversationMessages.content,
+          feedback: conversationMessages.feedback,
+          createdAt: conversationMessages.createdAt,
+        })
+        .from(conversationMessages)
+        .where(eq(conversationMessages.userId, auth.user.id))
+        .orderBy(desc(conversationMessages.createdAt))
+        .limit(500),
+      db
+        .select({
+          id: searchQueries.id,
+          queryText: searchQueries.queryText,
+          userRating: searchQueries.userRating,
+          createdAt: searchQueries.createdAt,
+        })
+        .from(searchQueries)
+        .where(eq(searchQueries.userId, auth.user.id))
+        .orderBy(desc(searchQueries.createdAt))
+        .limit(500),
+      db
+        .select({
+          id: apiKeys.id,
+          name: apiKeys.name,
+          keyPrefix: apiKeys.keyPrefix,
+          tier: apiKeys.tier,
+          createdAt: apiKeys.createdAt,
+        })
+        .from(apiKeys)
+        .where(eq(apiKeys.userId, auth.user.id)),
+      db
+        .select({
+          id: apiCreditTransactions.id,
+          amountCents: apiCreditTransactions.amountCents,
+          balanceAfterCents: apiCreditTransactions.balanceAfterCents,
+          txType: apiCreditTransactions.txType,
+          description: apiCreditTransactions.description,
+          createdAt: apiCreditTransactions.createdAt,
+        })
+        .from(apiCreditTransactions)
+        .where(eq(apiCreditTransactions.userId, auth.user.id))
+        .orderBy(desc(apiCreditTransactions.createdAt))
+        .limit(500),
+      db
+        .select({
+          articleId: articleRatings.articleId,
+          rating: articleRatings.rating,
+          createdAt: articleRatings.createdAt,
+        })
+        .from(articleRatings)
+        .where(eq(articleRatings.userId, auth.user.id)),
+    ]);
 
-    const userEarnings = profile
-      ? await db
-          .select({
-            revenuePeriod: creatorEarnings.revenuePeriod,
-            creatorNetEarnings: creatorEarnings.creatorNetEarnings,
-            status: creatorEarnings.status,
-          })
-          .from(creatorEarnings)
-          .where(eq(creatorEarnings.creatorId, profile.id))
-      : [];
-
-    const userConversations = await db
-      .select({
-        id: conversations.id,
-        title: conversations.title,
-        createdAt: conversations.createdAt,
-      })
-      .from(conversations)
-      .where(eq(conversations.userId, auth.user.id));
-
-    const userApiKeys = await db
-      .select({
-        id: apiKeys.id,
-        name: apiKeys.name,
-        keyPrefix: apiKeys.keyPrefix,
-        tier: apiKeys.tier,
-        createdAt: apiKeys.createdAt,
-      })
-      .from(apiKeys)
-      .where(eq(apiKeys.userId, auth.user.id));
+    const safeProfile = profile
+      ? {
+          id: profile.id,
+          displayName: profile.displayName,
+          slug: profile.slug,
+          bio: profile.bio,
+          country: profile.country,
+          websiteUrl: profile.websiteUrl,
+          primaryCategories: profile.primaryCategories,
+          reputationTier: profile.reputationTier,
+          taxCountry: profile.taxCountry,
+          hasTaxIdOnFile: Boolean(profile.taxId),
+          createdAt: profile.createdAt,
+        }
+      : null;
 
     return NextResponse.json(
       {
         exportedAt: new Date().toISOString(),
         account,
-        creatorProfile: profile ?? null,
+        creatorProfile: safeProfile,
+        payoutMethods: userPayoutMethods.map((m) => ({
+          ...m,
+          accountIdentifier: maskPayoutId(m.accountIdentifier),
+        })),
         articles: userArticles,
         earnings: userEarnings,
         conversations: userConversations,
+        conversationMessages: userConvMessages,
+        searchQueries: userSearchQueries,
         apiKeys: userApiKeys,
+        walletTransactions: userWalletTxs,
+        articleRatings: userRatings,
       },
       { headers: { 'Cache-Control': 'private, no-store' } }
     );

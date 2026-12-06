@@ -3,6 +3,7 @@ import { isValidUuid, parseJsonObject, requireCreator } from '@/lib/auth/request
 import { deleteArticleEmbeddings, invalidateQueryCacheForArticle, processArticleEmbeddings } from '@/lib/ai';
 import { auditArticleSubmission } from '@/lib/ai-detector';
 import { executeRawSQL } from '@/db/client';
+import { inngest } from '@/inngest/client';
 import { isRateLimited } from '@/lib/rate-limit';
 import { articleLifecycleSchema, parseWithSchema } from '@/lib/validation/schemas';
 
@@ -151,7 +152,10 @@ async function handle(request: NextRequest, { params }: Context) {
         await processArticleEmbeddings(id, nextContent, {
           title: nextTitle,
           articleVersion: Number(article.version_number || 1),
-        }).catch(() => null);
+        }).catch(async (err) => {
+          console.warn('[Lifecycle Publish] Embedding failed, enqueueing retry:', err);
+          await inngest.send({ name: 'article/approved', data: { articleId: id } }).catch(() => null);
+        });
       }
       return NextResponse.json({ ok: true, status: nextStatus, audit });
     }
@@ -237,7 +241,10 @@ async function handle(request: NextRequest, { params }: Context) {
         await processArticleEmbeddings(id, nextContent, {
           title: nextTitle,
           articleVersion: prevVersion + 1,
-        }).catch(() => null);
+        }).catch(async (err) => {
+          console.warn('[Lifecycle Update] Embedding failed, enqueueing retry:', err);
+          await inngest.send({ name: 'article/approved', data: { articleId: id } }).catch(() => null);
+        });
       } else {
         await executeRawSQL(
           `UPDATE creator_profiles SET total_articles_approved = GREATEST(0, total_articles_approved - 1) WHERE id = $1`,

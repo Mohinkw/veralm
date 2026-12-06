@@ -5,6 +5,7 @@ import { articles, auditLog, categories, creatorProfiles } from '@/db/schema';
 import { requireAdmin } from './auth';
 import { isValidUuid } from '@/lib/auth/request';
 import { deleteArticleEmbeddings, processArticleEmbeddings } from '@/lib/ai';
+import { inngest } from '@/inngest/client';
 
 export async function reviewArticle(
   request: NextRequest,
@@ -36,13 +37,27 @@ export async function reviewArticle(
       action === 'approve' ? 'approved' : action === 'reject' ? 'rejected' : 'requires_revision';
 
     const updated = await db.transaction(async (tx) => {
+      const [prior] = await tx
+        .select({ status: articles.status, approvedAt: articles.approvedAt })
+        .from(articles)
+        .where(
+          and(
+            eq(articles.id, articleId),
+            inArray(articles.status, ['pending_review', 'under_ai_review']),
+            eq(articles.versionNumber, version as number)
+          )
+        )
+        .limit(1);
+
+      if (!prior) return null;
+
       const [article] = await tx
         .update(articles)
         .set({
           status,
           reviewedBy: auth.account!.id,
           lastReviewedAt: new Date(),
-          approvedAt: action === 'approve' ? new Date() : null,
+          approvedAt: action === 'approve' ? (prior.approvedAt ?? new Date()) : null,
           licensingStatus: action === 'approve' ? 'active' : 'pending',
           rejectionReason: action === 'reject' ? (notes as string).trim() : null,
           revisionInstructions: action === 'request_revision' ? (notes as string).trim() : null,
@@ -66,7 +81,7 @@ export async function reviewArticle(
 
       if (!article) return null;
 
-      if (action === 'approve') {
+      if (action === 'approve' && !prior.approvedAt) {
         await tx
           .update(creatorProfiles)
           .set({
@@ -82,7 +97,7 @@ export async function reviewArticle(
         action: `article.${action}`,
         entityType: 'article',
         entityId: articleId,
-        beforeState: { status: 'pending_review' },
+        beforeState: { status: prior.status },
         afterState: { status },
       });
 
@@ -113,8 +128,11 @@ export async function reviewArticle(
         authorName: metaRow?.authorName,
         categoryName: metaRow?.categoryName,
         articleVersion: updated.versionNumber,
-      }).catch((err) => {
-        console.warn('[Admin Review] Embedding generation warning:', err);
+      }).catch(async (err) => {
+        console.warn('[Admin Review] Embedding failed, enqueueing retry:', err);
+        await inngest
+          .send({ name: 'article/approved', data: { articleId: updated.id } })
+          .catch(() => null);
       });
     } else {
       await deleteArticleEmbeddings(updated.id).catch((err) => {

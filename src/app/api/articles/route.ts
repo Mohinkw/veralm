@@ -180,7 +180,10 @@ export async function POST(request: NextRequest) {
           articleVersion: 1,
         });
       } catch (err) {
-        console.warn('[Auto-Approve] Embedding generation warning:', err);
+        console.warn('[Auto-Approve] Embedding failed, enqueueing retry:', err);
+        await inngest
+          .send({ name: 'article/approved', data: { articleId: createdArticle.id } })
+          .catch(() => null);
       }
     }
 

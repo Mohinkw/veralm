@@ -152,7 +152,15 @@ Respond ONLY with JSON:
   "aiSignals": ["string"]
 }`;
 
-        const res = await model.generateContent(auditPrompt);
+        let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+        const res = await Promise.race([
+          model.generateContent(auditPrompt),
+          new Promise<never>((_, reject) => {
+            timeoutHandle = setTimeout(() => reject(new Error('Gemini audit timeout')), 12_000);
+          }),
+        ]).finally(() => {
+          if (timeoutHandle) clearTimeout(timeoutHandle);
+        });
         const data = JSON.parse(res.response.text());
 
         const qOk = typeof data.compositeQualityScore === 'number' && Number.isFinite(data.compositeQualityScore);
