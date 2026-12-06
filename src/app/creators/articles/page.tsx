@@ -35,13 +35,26 @@ export default function CreatorArticlesPage() {
     async function load() {
       setLoading(true); setError(''); setArticles([]);
       try {
-        const { data: { session } } = await supabase.auth.getSession();
-        if (!session) throw new Error('Sign in to view your articles.');
+        let { data: { session } } = await supabase.auth.getSession();
+        if (!session?.access_token) {
+          const refreshed = await supabase.auth.refreshSession().catch(() => null);
+          session = refreshed?.data?.session ?? null;
+        }
+        if (!session?.access_token) throw new Error('Sign in to view your articles.');
         const query = new URLSearchParams({ page: String(page), status: filterStatus, search: searchQuery });
-        const response = await fetch(`/api/creators/articles?${query}`, { headers: { Authorization: `Bearer ${session.access_token}` }, cache: 'no-store', signal: controller.signal });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || 'Could not load articles.');
-        if (!controller.signal.aborted) { setArticles(data.articles); setCount(data.count); }
+        const response = await fetch(`/api/creators/articles?${query}`, {
+          headers: { Authorization: `Bearer ${session.access_token}` },
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        const data = await response.json().catch(() => null);
+        if (!response.ok) {
+          throw new Error(data?.error || `Could not load articles (HTTP ${response.status}).`);
+        }
+        if (!controller.signal.aborted) {
+          setArticles(Array.isArray(data?.articles) ? data.articles : []);
+          setCount(Number(data?.count || 0));
+        }
       } catch (e) {
         if (!controller.signal.aborted) setError(e instanceof Error ? e.message : 'Could not load articles.');
       } finally { if (!controller.signal.aborted) setLoading(false); }
