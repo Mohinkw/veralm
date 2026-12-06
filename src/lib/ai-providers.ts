@@ -260,9 +260,12 @@ export async function generateChatAnswer(
 
       if (response.ok) {
         const data = await response.json();
-        const answer = data.choices?.[0]?.message?.content || "";
+        const choice = data.choices?.[0];
+        const answer = choice?.message?.content || "";
         if (answer.trim()) {
-          return { answer: answer.trim(), modelUsed: data.model, source: "openai" };
+          const finishReason = choice?.finish_reason;
+          const truncated = finishReason === "length" || finishReason === "content_filter";
+          return { answer: answer.trim(), modelUsed: data.model, source: "openai", truncated };
         }
       }
     } catch (err: unknown) {

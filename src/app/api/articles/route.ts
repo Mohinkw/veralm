@@ -28,7 +28,7 @@ export async function POST(request: NextRequest) {
   const auth = await requireCreator(request);
   if ('error' in auth) return auth.error;
 
-  if (await isRateLimited(`article-create:creator:${auth.creatorId}`, 15)) {
+  if (await isRateLimited(`article-create:creator:${auth.creatorId}`, 15, { failClosedOnRedisError: true })) {
     return NextResponse.json(
       { error: 'Too many article submissions. Please wait a minute and try again.' },
       { status: 429 }

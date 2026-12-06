@@ -159,35 +159,45 @@ export async function POST(request: NextRequest) {
 
         if (rows.length === 0) return rows;
 
-        const sortedPeriods = Array.from(new Set(rows.map((r) => r.revenuePeriod))).sort();
-        const batchPeriod = sortedPeriods[sortedPeriods.length - 1] ?? rows[0].revenuePeriod;
+        const rowsByPeriod = new Map<string, typeof rows>();
+        for (const r of rows) {
+          const list = rowsByPeriod.get(r.revenuePeriod) ?? [];
+          list.push(r);
+          rowsByPeriod.set(r.revenuePeriod, list);
+        }
 
-        const totalAmountUsd = rows.reduce((s, r) => s + Number(r.netEarnings || 0), 0);
-        const [batch] = await tx
-          .insert(payoutBatches)
-          .values({
-            revenuePeriod: batchPeriod,
-            payoutReference,
-            settledBy: auth.account.id,
-            totalAmountUsd: totalAmountUsd.toFixed(4),
-            itemCount: rows.length,
-          })
-          .returning({ id: payoutBatches.id });
-
-        if (batch) {
-          await tx.insert(payoutItems).values(
-            rows.map((r) => {
-              const snap = (r.snapshot as { methodType?: string } | null) ?? {};
-              return {
-                batchId: batch.id,
-                earningId: r.id,
-                creatorId: r.creatorId,
-                amountUsd: Number(r.netEarnings || 0).toFixed(4),
-                methodType: snap.methodType || 'manual',
-                destinationSnapshot: r.snapshot || { methodType: 'manual' },
-              };
+        const createdBatchIds: string[] = [];
+        const multiPeriod = rowsByPeriod.size > 1;
+        for (const [period, periodRows] of rowsByPeriod.entries()) {
+          const periodTotalUsd = periodRows.reduce((s, r) => s + Number(r.netEarnings || 0), 0);
+          const batchRef = multiPeriod ? `${payoutReference}:${period}` : payoutReference;
+          const [batch] = await tx
+            .insert(payoutBatches)
+            .values({
+              revenuePeriod: period,
+              payoutReference: batchRef,
+              settledBy: auth.account.id,
+              totalAmountUsd: periodTotalUsd.toFixed(4),
+              itemCount: periodRows.length,
             })
-          );
+            .returning({ id: payoutBatches.id });
+          if (batch?.id) createdBatchIds.push(batch.id);
+
+          if (batch) {
+            await tx.insert(payoutItems).values(
+              periodRows.map((r) => {
+                const snap = (r.snapshot as { methodType?: string } | null) ?? {};
+                return {
+                  batchId: batch.id,
+                  earningId: r.id,
+                  creatorId: r.creatorId,
+                  amountUsd: Number(r.netEarnings || 0).toFixed(4),
+                  methodType: snap.methodType || 'manual',
+                  destinationSnapshot: r.snapshot || { methodType: 'manual' },
+                };
+              })
+            );
+          }
         }
 
         const byCreator = new Map<string, number>();
@@ -213,7 +223,8 @@ export async function POST(request: NextRequest) {
           entityType: 'creator_earnings',
           entityId: rows[0].id,
           metadata: {
-            batchId: batch?.id,
+            batchId: createdBatchIds[0] ?? null,
+            batchIds: createdBatchIds,
             count: rows.length,
             payoutReference,
             earningIds: rows.map((s) => s.id),
@@ -270,6 +281,15 @@ export async function POST(request: NextRequest) {
 
       if (existing && (existing.status === 'closed' || existing.status === 'audited')) {
         return { conflictStatus: existing.status as string, saved: null };
+      }
+
+      const confirmZeroCosts = body.confirmZeroCosts === true;
+      if (
+        !existing &&
+        !confirmZeroCosts &&
+        (rawAiCost === null || rawPayCost === null || rawPlagCost === null || rawOtherCost === null)
+      ) {
+        return { missingCosts: true as const, saved: null };
       }
 
       const subscriptionRevenue = Math.max(0, rawSub);
@@ -356,6 +376,16 @@ export async function POST(request: NextRequest) {
       return { conflictStatus: null, saved };
     });
 
+    if ('missingCosts' in txResult && txResult.missingCosts) {
+      return NextResponse.json(
+        {
+          error:
+            'aiInferenceCost, paymentProcessingCost, plagiarismApiCost, and otherCosts are required for a new revenue period unless confirmZeroCosts is true.',
+        },
+        { status: 400 }
+      );
+    }
+
     if (!txResult.saved) {
       return NextResponse.json(
         { error: `Revenue period ${revenuePeriod} is already ${txResult.conflictStatus}.` },
@@ -365,12 +395,6 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ record: txResult.saved });
   } catch (err) {
-    if (err instanceof Error && err.message === 'MIXED_PERIOD_BATCH') {
-      return NextResponse.json(
-        { error: 'Manual payout batches must belong to a single revenue period.' },
-        { status: 400 }
-      );
-    }
     console.error('[Admin Revenue POST] Error:', err);
     return NextResponse.json({ error: 'Could not save revenue record.' }, { status: 500 });
   }

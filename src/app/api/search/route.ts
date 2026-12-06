@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { eq } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
 import { db as pgDb } from '@/db/client';
-import { users } from '@/db/schema';
+import { conversationMessages, searchQueries, users } from '@/db/schema';
 import { bearerToken } from '@/lib/auth/request';
 import { createServerClient } from '@/lib/supabase';
 import { generateSessionId } from '@/lib/utils';
@@ -197,8 +197,45 @@ export async function POST(request: NextRequest) {
     const country = request.headers.get('x-vercel-ip-country');
     const regionHint = country && country !== 'XX' ? `Country code ${country}` : null;
 
-    // Only allow multi-turn assistant history for authenticated or API-key sessions to prevent prompt-priming jailbreaks
-    const safeHistory = userId ? sanitizedHistory : [];
+    // Only allow multi-turn assistant history for authenticated or API-key sessions, and strip any
+    // assistant turn that does not match a persisted server-owned VeraLM response for this user.
+    let safeHistory: ChatTurn[] = [];
+    if (userId && sanitizedHistory.length > 0) {
+      const hasAssistantTurn = sanitizedHistory.some((m) => m.role === 'assistant');
+      if (!hasAssistantTurn) {
+        safeHistory = sanitizedHistory;
+      } else {
+        try {
+          const [savedMsgs, savedQueries] = await Promise.all([
+            pgDb
+              .select({ content: conversationMessages.content })
+              .from(conversationMessages)
+              .where(eq(conversationMessages.userId, userId))
+              .orderBy(desc(conversationMessages.createdAt))
+              .limit(50),
+            pgDb
+              .select({ responseText: searchQueries.responseText })
+              .from(searchQueries)
+              .where(eq(searchQueries.userId, userId))
+              .orderBy(desc(searchQueries.createdAt))
+              .limit(50),
+          ]);
+          const verifiedAssistantOutputs = new Set<string>();
+          for (const row of savedMsgs) {
+            if (row.content) verifiedAssistantOutputs.add(row.content.trim().slice(0, 2000));
+          }
+          for (const row of savedQueries) {
+            if (row.responseText) verifiedAssistantOutputs.add(row.responseText.trim().slice(0, 2000));
+          }
+          safeHistory = sanitizedHistory.filter(
+            (m) => m.role === 'user' || verifiedAssistantOutputs.has(m.content)
+          );
+        } catch {
+          // On DB error, drop untrusted assistant turns and preserve only user turns
+          safeHistory = sanitizedHistory.filter((m) => m.role === 'user');
+        }
+      }
+    }
 
     // 1. Check semantic/exact query_cache for single-turn queries
     if (safeHistory.length === 0) {

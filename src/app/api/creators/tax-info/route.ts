@@ -95,7 +95,7 @@ export async function POST(request: NextRequest) {
   const auth = await requireCreator(request);
   if ('error' in auth) return auth.error;
 
-  if (await isRateLimited(`tax-info:creator:${auth.creatorId}`, 10)) {
+  if (await isRateLimited(`tax-info:creator:${auth.creatorId}`, 10, { failClosedOnRedisError: true })) {
     return NextResponse.json({ error: 'Too many requests. Please wait a minute.' }, { status: 429 });
   }
 

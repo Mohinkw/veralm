@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient } from '../supabase';
+import {
+  CREATOR_LICENSING_AGREEMENT_VERSION,
+  getCanonicalAgreementSha256,
+} from '../legal/agreement';
 
 type Db = ReturnType<typeof createServerClient>;
 type Fail = { error: NextResponse };
@@ -28,7 +32,10 @@ export function bearerToken(request: NextRequest) {
   return request.headers.get('authorization')?.match(/^Bearer (\S+)$/i)?.[1] ?? null;
 }
 
-export async function requireUser(request: NextRequest): Promise<Fail | { db: Db; user: { id: string; email: string | null; fullName?: string | null } }> {
+export async function requireUser(
+  request: NextRequest,
+  options?: { allowPendingDeletion?: boolean }
+): Promise<Fail | { db: Db; user: { id: string; email: string | null; fullName?: string | null } }> {
   const token = bearerToken(request);
   if (!token) return { error: NextResponse.json({ error: 'Sign in required.' }, { status: 401 }) };
   try {
@@ -38,7 +45,7 @@ export async function requireUser(request: NextRequest): Promise<Fail | { db: Db
 
     const { data: accountRow, error: accountErr } = await db
       .from('users')
-      .select('is_active')
+      .select('is_active, email')
       .eq('id', user.id)
       .maybeSingle();
 
@@ -48,7 +55,12 @@ export async function requireUser(request: NextRequest): Promise<Fail | { db: Db
     }
 
     if (accountRow && accountRow.is_active === false) {
-      return { error: NextResponse.json({ error: 'Account disabled.' }, { status: 403 }) };
+      const isPendingDeletion =
+        Boolean(options?.allowPendingDeletion) &&
+        /^deleted-[0-9a-f]{8}@deleted\.veralm\.local$/i.test(String(accountRow.email || ''));
+      if (!isPendingDeletion) {
+        return { error: NextResponse.json({ error: 'Account disabled.' }, { status: 403 }) };
+      }
     }
 
     const fullName = typeof user.user_metadata?.full_name === 'string' ? user.user_metadata.full_name : null;
@@ -147,8 +159,16 @@ export async function requireCreator(request: NextRequest) {
 }
 
 export async function currentAgreementId(db: Db, creatorId: string) {
-  const { data } = await db.from('licensing_agreements').select('id')
-    .eq('creator_id', creatorId).eq('is_current', true).is('revoked_at', null)
-    .order('agreed_at', { ascending: false }).limit(1).maybeSingle();
+  const { data } = await db
+    .from('licensing_agreements')
+    .select('id')
+    .eq('creator_id', creatorId)
+    .eq('is_current', true)
+    .is('revoked_at', null)
+    .eq('agreement_version', CREATOR_LICENSING_AGREEMENT_VERSION)
+    .eq('agreement_text_hash', getCanonicalAgreementSha256())
+    .order('agreed_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
   return (data?.id as string | undefined) ?? null;
 }

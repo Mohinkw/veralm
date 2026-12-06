@@ -6,8 +6,20 @@ const caCert = process.env.DATABASE_CA_CERT?.replace(/\\n/g, '\n');
 
 const connectionString = process.env.DATABASE_URL?.trim();
 
+if (
+  process.env.NODE_ENV === 'production' &&
+  !connectionString &&
+  process.env.NEXT_PHASE !== 'phase-production-build'
+) {
+  throw new Error('[DB] DATABASE_URL is required in production.');
+}
+
 const pool = new Pool({
-  connectionString: connectionString || 'postgresql://postgres:postgres@127.0.0.1:5432/postgres',
+  connectionString:
+    connectionString ||
+    (process.env.NODE_ENV === 'production'
+      ? undefined
+      : 'postgresql://postgres:postgres@127.0.0.1:5432/postgres'),
   ssl: caCert
     ? { ca: caCert, rejectUnauthorized: true }
     : process.env.NODE_ENV === 'production'

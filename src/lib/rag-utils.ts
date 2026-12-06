@@ -248,10 +248,68 @@ export function isEligibleKnowledgeBounty(topic: string): boolean {
 const INSUFFICIENT_SOURCES_RE =
   /do(?:es)? not contain|don't contain|do(?:es)? not mention|doesn't cover|don't cover|doesn't address|don't have enough|not (?:covered|mentioned|found|available|supported) in|no (?:relevant |verified )?(?:information|sources?|evidence)|couldn't (?:locate|find)|cannot (?:answer|verify)|unable to (?:find|verify)|insufficient (?:evidence|information|sources?)|beyond the scope of|outside the scope/i;
 
+const CITATION_STOPWORDS = new Set([
+  'about', 'after', 'also', 'although', 'because', 'before', 'being', 'between', 'could',
+  'does', 'doing', 'during', 'each', 'either', 'every', 'from', 'further', 'have', 'having',
+  'here', 'however', 'into', 'itself', 'just', 'more', 'most', 'must', 'neither', 'only',
+  'other', 'otherwise', 'over', 'same', 'should', 'since', 'some', 'such', 'than', 'that',
+  'their', 'them', 'then', 'there', 'these', 'they', 'this', 'those', 'through', 'under',
+  'until', 'very', 'were', 'what', 'when', 'where', 'whether', 'which', 'while', 'with',
+  'would', 'your', 'veralm', 'source', 'sources', 'according', 'article', 'based',
+]);
+
+function extractContentTokens(text: string): Set<string> {
+  const tokens = new Set<string>();
+  const matches = text.toLowerCase().matchAll(/[\p{L}\p{N}]{2,}/gu);
+  for (const m of matches) {
+    const w = m[0];
+    const isNumeric = /\d/.test(w);
+    if ((isNumeric && w.length >= 2) || (w.length >= 4 && !CITATION_STOPWORDS.has(w))) {
+      tokens.add(w);
+    }
+  }
+  return tokens;
+}
+
+type SupportAwareRow = {
+  title?: string | null;
+  excerpt?: string | null;
+  chunk_text?: string | null;
+};
+
 /**
- * Keeps only sources actually cited in the answer and renumbers inline [n] sequentially (1..k).
- * Never fabricates [1] when the answer has no verified inline citations or expresses insufficient sources.
- * Strips any out-of-range or orphaned [n] markers when rows are dropped.
+ * Verifies that each cited [n] appears in at least one substantive sentence that shares
+ * lexical/factual support with source n when source text is available.
+ */
+function hasLexicalCitationSupport(
+  idx: number,
+  sentences: string[],
+  row: SupportAwareRow | undefined
+): boolean {
+  if (!row) return false;
+  const sourceText = [row.title, row.chunk_text, row.excerpt].filter(Boolean).join(' ').trim();
+  if (!sourceText) return true; // Lightweight synthetic/ID-only test rows
+
+  const sourceTokens = extractContentTokens(sourceText);
+  if (sourceTokens.size < 5) return true;
+
+  const markerRe = new RegExp(`\\[${idx}\\]`);
+  const citingSentences = sentences.filter((s) => markerRe.test(s) && !INSUFFICIENT_SOURCES_RE.test(s));
+  if (citingSentences.length === 0) return false;
+
+  const claimTokens = extractContentTokens(citingSentences.join(' '));
+  if (claimTokens.size < 2) return true;
+
+  for (const t of claimTokens) {
+    if (sourceTokens.has(t)) return true;
+  }
+  return false;
+}
+
+/**
+ * Keeps only sources actually cited in the answer with lexical support and renumbers inline [n]
+ * sequentially (1..k). Never fabricates [1] when the answer has no verified inline citations or
+ * expresses insufficient sources. Strips any unsupported, out-of-range, or orphaned [n] markers.
  */
 export function filterAndRenumberCitedSources<T>(
   answer: string,
@@ -260,20 +318,32 @@ export function filterAndRenumberCitedSources<T>(
   if (!rows.length) {
     return { answer: answer.replace(/\[(\d{1,2})\]/g, '').replace(/[ \t]{2,}/g, ' ').trim(), rows: [] };
   }
-  const citedSet = extractCitedIndices(answer, rows.length);
-  // Only strip all citations as a pure refusal if no substantive non-refusal sentence cites a source
-  const hasSubstantiveCitedSentence =
-    citedSet.size > 0 &&
-    answer
-      .split(/(?<=[.!?])\s+|\n+/)
-      .some((sentence) => /\[(\d{1,2})\]/.test(sentence) && !INSUFFICIENT_SOURCES_RE.test(sentence));
+  const sentences = answer.split(/(?<=[.!?])\s+|\n+/);
+  const rawCitedSet = extractCitedIndices(answer, rows.length);
+  const verifiedCited = new Set<number>();
+  for (const idx of rawCitedSet) {
+    if (hasLexicalCitationSupport(idx, sentences, rows[idx - 1] as SupportAwareRow | undefined)) {
+      verifiedCited.add(idx);
+    }
+  }
 
-  if (citedSet.size === 0 || (INSUFFICIENT_SOURCES_RE.test(answer) && !hasSubstantiveCitedSentence)) {
+  // Only strip all citations as a pure refusal if no substantive non-refusal sentence cites a supported source
+  const hasSubstantiveCitedSentence =
+    verifiedCited.size > 0 &&
+    sentences.some((sentence) => {
+      if (INSUFFICIENT_SOURCES_RE.test(sentence)) return false;
+      for (const idx of verifiedCited) {
+        if (new RegExp(`\\[${idx}\\]`).test(sentence)) return true;
+      }
+      return false;
+    });
+
+  if (verifiedCited.size === 0 || (INSUFFICIENT_SOURCES_RE.test(answer) && !hasSubstantiveCitedSentence)) {
     const cleaned = answer.replace(/\[(\d{1,2})\]/g, '').replace(/[ \t]{2,}/g, ' ').trim();
     return { answer: cleaned, rows: [] };
   }
 
-  const orderedOld = Array.from(citedSet).sort((a, b) => a - b);
+  const orderedOld = Array.from(verifiedCited).sort((a, b) => a - b);
   const oldToNew = new Map<number, number>();
   const keptRows: T[] = [];
   orderedOld.forEach((oldIdx, pos) => {

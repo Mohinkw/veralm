@@ -27,7 +27,7 @@ import { invalidateQueryCacheForArticle } from '@/lib/ai';
  * deletes conversations/API keys/payout methods, and anonymizes personal PII on users/creator_profiles.
  */
 export async function POST(request: NextRequest) {
-  const auth = await requireUser(request);
+  const auth = await requireUser(request, { allowPendingDeletion: true });
   if ('error' in auth) return auth.error;
 
   if (await isRateLimited(`account-delete:user:${auth.user.id}`, 3, { failClosedOnRedisError: true })) {
@@ -41,6 +41,7 @@ export async function POST(request: NextRequest) {
     // 1. Cancel any active Stripe/Polar Pro subscription synchronously and fail if provider rejects
     const [billingAccount] = await db
       .select({
+        email: users.email,
         billingProvider: users.billingProvider,
         providerSubscriptionId: users.providerSubscriptionId,
       })
@@ -48,7 +49,9 @@ export async function POST(request: NextRequest) {
       .where(eq(users.id, userId))
       .limit(1);
 
-    if (billingAccount?.providerSubscriptionId) {
+    const alreadyScrubbed = billingAccount?.email === anonymizedEmail;
+
+    if (!alreadyScrubbed && billingAccount?.providerSubscriptionId) {
       if (billingAccount.billingProvider === 'stripe') {
         if (!process.env.STRIPE_SECRET_KEY) {
           return NextResponse.json(
@@ -102,8 +105,9 @@ export async function POST(request: NextRequest) {
     const withdrawnArticleIds: string[] = [];
 
     // 2. Purge personal tables, withdraw articles/embeddings, & scrub PII inside a single DB transaction FIRST
-    //    (so if DB fails transiently, the user can still re-authenticate and retry).
-    await db.transaction(async (tx) => {
+    //    (skip if a prior attempt already scrubbed DB and is now retrying Auth deletion).
+    if (!alreadyScrubbed) {
+      await db.transaction(async (tx) => {
       const now = new Date();
       await tx.delete(conversations).where(eq(conversations.userId, userId));
       await tx.delete(apiKeys).where(eq(apiKeys.userId, userId));
@@ -191,6 +195,7 @@ export async function POST(request: NextRequest) {
         entityId: userId,
       });
     });
+    }
 
     if (withdrawnArticleIds.length > 0) {
       await Promise.allSettled(

@@ -11,7 +11,7 @@ export async function POST(request: NextRequest) {
   const auth = await requireUser(request);
   if ('error' in auth) return auth.error;
 
-  if (await isRateLimited(`pro-checkout:user:${auth.user.id}`, 10)) {
+  if (await isRateLimited(`pro-checkout:user:${auth.user.id}`, 10, { failClosedOnRedisError: true })) {
     return NextResponse.json({ error: 'Too many checkout attempts. Please wait a minute.' }, { status: 429 });
   }
 

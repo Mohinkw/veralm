@@ -120,7 +120,7 @@ export async function POST(request: NextRequest) {
   const auth = await requireUser(request);
   if ('error' in auth) return auth.error;
 
-  if (await isRateLimited(`dev-keys:user:${auth.user.id}`, 20)) {
+  if (await isRateLimited(`dev-keys:user:${auth.user.id}`, 20, { failClosedOnRedisError: true })) {
     return NextResponse.json({ error: 'Too many API key requests. Please wait a minute.' }, { status: 429 });
   }
 
@@ -305,7 +305,7 @@ export async function PATCH(request: NextRequest) {
   const auth = await requireUser(request);
   if ('error' in auth) return auth.error;
 
-  if (await isRateLimited(`dev-keys:user:${auth.user.id}`, 20)) {
+  if (await isRateLimited(`dev-keys:user:${auth.user.id}`, 20, { failClosedOnRedisError: true })) {
     return NextResponse.json({ error: 'Too many API key requests. Please wait a minute.' }, { status: 429 });
   }
 
@@ -431,7 +431,7 @@ export async function DELETE(request: NextRequest) {
   const auth = await requireUser(request);
   if ('error' in auth) return auth.error;
 
-  if (await isRateLimited(`dev-keys:user:${auth.user.id}`, 20)) {
+  if (await isRateLimited(`dev-keys:user:${auth.user.id}`, 20, { failClosedOnRedisError: true })) {
     return NextResponse.json({ error: 'Too many API key requests. Please wait a minute.' }, { status: 429 });
   }
 

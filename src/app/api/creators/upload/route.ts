@@ -69,7 +69,7 @@ export async function POST(request: NextRequest) {
   const auth = await requireCreator(request);
   if ('error' in auth) return auth.error;
 
-  if (await isRateLimited(`upload:creator:${auth.creatorId}`, 20)) {
+  if (await isRateLimited(`upload:creator:${auth.creatorId}`, 20, { failClosedOnRedisError: true })) {
     return NextResponse.json(
       { error: 'Too many image uploads. Please wait a minute before uploading more.' },
       { status: 429 }

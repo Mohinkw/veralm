@@ -10,7 +10,7 @@ export async function POST(request: NextRequest) {
   const auth = await requireUser(request);
   if ('error' in auth) return auth.error;
 
-  if (await isRateLimited(`pro-portal:post:${auth.user.id}`, 10)) {
+  if (await isRateLimited(`pro-portal:post:${auth.user.id}`, 10, { failClosedOnRedisError: true })) {
     return NextResponse.json({ error: 'Too many requests.' }, { status: 429 });
   }
 

@@ -30,9 +30,14 @@ export async function GET(request: NextRequest) {
   const auth = await requireUser(request);
   if ('error' in auth) return auth.error;
 
-  if (await isRateLimited(`account-export:user:${auth.user.id}`, 5)) {
+  if (await isRateLimited(`account-export:user:${auth.user.id}`, 5, { failClosedOnRedisError: true })) {
     return NextResponse.json({ error: 'Too many export requests. Please wait.' }, { status: 429 });
   }
+
+  const rawLimit = Number(request.nextUrl.searchParams.get('limit') || '500');
+  const rawOffset = Number(request.nextUrl.searchParams.get('offset') || '0');
+  const pageLimit = Number.isFinite(rawLimit) ? Math.min(Math.max(1, Math.floor(rawLimit)), 2000) : 500;
+  const pageOffset = Number.isFinite(rawOffset) ? Math.max(0, Math.floor(rawOffset)) : 0;
 
   try {
     const [account] = await db
@@ -137,7 +142,8 @@ export async function GET(request: NextRequest) {
         .from(conversationMessages)
         .where(eq(conversationMessages.userId, auth.user.id))
         .orderBy(desc(conversationMessages.createdAt))
-        .limit(500),
+        .limit(pageLimit + 1)
+        .offset(pageOffset),
       db
         .select({
           id: searchQueries.id,
@@ -148,7 +154,8 @@ export async function GET(request: NextRequest) {
         .from(searchQueries)
         .where(eq(searchQueries.userId, auth.user.id))
         .orderBy(desc(searchQueries.createdAt))
-        .limit(500),
+        .limit(pageLimit + 1)
+        .offset(pageOffset),
       db
         .select({
           id: apiKeys.id,
@@ -171,7 +178,8 @@ export async function GET(request: NextRequest) {
         .from(apiCreditTransactions)
         .where(eq(apiCreditTransactions.userId, auth.user.id))
         .orderBy(desc(apiCreditTransactions.createdAt))
-        .limit(500),
+        .limit(pageLimit + 1)
+        .offset(pageOffset),
       db
         .select({
           articleId: articleRatings.articleId,
@@ -198,9 +206,24 @@ export async function GET(request: NextRequest) {
         }
       : null;
 
+    const hasMoreConvMessages = userConvMessages.length > pageLimit;
+    const hasMoreSearchQueries = userSearchQueries.length > pageLimit;
+    const hasMoreWalletTxs = userWalletTxs.length > pageLimit;
+    const anyHasMore = hasMoreConvMessages || hasMoreSearchQueries || hasMoreWalletTxs;
+
     return NextResponse.json(
       {
         exportedAt: new Date().toISOString(),
+        pagination: {
+          offset: pageOffset,
+          limit: pageLimit,
+          hasMore: {
+            conversationMessages: hasMoreConvMessages,
+            searchQueries: hasMoreSearchQueries,
+            walletTransactions: hasMoreWalletTxs,
+          },
+          nextOffset: anyHasMore ? pageOffset + pageLimit : null,
+        },
         account,
         creatorProfile: safeProfile,
         payoutMethods: userPayoutMethods.map((m) => ({
@@ -210,10 +233,10 @@ export async function GET(request: NextRequest) {
         articles: userArticles,
         earnings: userEarnings,
         conversations: userConversations,
-        conversationMessages: userConvMessages,
-        searchQueries: userSearchQueries,
+        conversationMessages: userConvMessages.slice(0, pageLimit),
+        searchQueries: userSearchQueries.slice(0, pageLimit),
         apiKeys: userApiKeys,
-        walletTransactions: userWalletTxs,
+        walletTransactions: userWalletTxs.slice(0, pageLimit),
         articleRatings: userRatings,
       },
       { headers: { 'Cache-Control': 'private, no-store' } }

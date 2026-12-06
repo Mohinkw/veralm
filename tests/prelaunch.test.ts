@@ -125,3 +125,32 @@ test('calculateRevenueDistribution micro-cent allocation sums strictly with zero
   assert.equal(Math.round(postSum * 10000) / 10000, result.totalCreatorPool);
   assert.equal(result.totalCreatorPool, 9);
 });
+
+test('filterAndRenumberCitedSources strips lexically unsupported citations while retaining supported ones', () => {
+  const rows = [
+    {
+      id: 'unrelated',
+      title: 'Sourdough Bread Fermentation',
+      chunk_text: 'Mix flour, starter culture, and warm water for 12 hours before baking in a Dutch oven.',
+    },
+    {
+      id: 'supported',
+      title: 'PostgreSQL pgvector HNSW Indexes',
+      chunk_text: 'Set ef_search and m parameters to balance recall and latency for pgvector HNSW queries.',
+    },
+  ];
+  const res = filterAndRenumberCitedSources(
+    'Sailing ships crossed Atlantic oceans using compasses [1]. PostgreSQL pgvector HNSW tuning improves recall [2].',
+    rows
+  );
+  assert.deepEqual(res.rows.map((r) => r.id), ['supported']);
+  assert.equal(res.answer.includes('pgvector HNSW tuning improves recall [1]'), true);
+});
+
+test('020_audit_blockers_fix.sql allows adjustment tx_type and revokes creator_payout_methods privileges', () => {
+  const migrationPath = path.resolve(__dirname, '../../supabase/migrations/020_audit_blockers_fix.sql');
+  const sqlText = fs.readFileSync(migrationPath, 'utf8');
+  assert.match(sqlText, /'adjustment'/);
+  assert.match(sqlText, /ALTER TABLE public\.creator_payout_methods ENABLE ROW LEVEL SECURITY/i);
+  assert.match(sqlText, /REVOKE ALL ON public\.creator_payout_methods FROM PUBLIC, anon, authenticated/i);
+});

@@ -8,7 +8,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function POST(request: NextRequest) {
   const ip = extractClientIp(request);
-  if (await isRateLimited(`contact:ip:${ip}`, 5)) {
+  if (await isRateLimited(`contact:ip:${ip}`, 5, { failClosedOnRedisError: true })) {
     return NextResponse.json(
       { error: 'Too many contact submissions. Please wait a minute before trying again.' },
       { status: 429 }

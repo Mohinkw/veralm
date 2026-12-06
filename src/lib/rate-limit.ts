@@ -88,6 +88,7 @@ export async function isRateLimited(
           ['INCR', redisKey],
           ['EXPIRE', redisKey, Math.ceil(RATE_LIMIT_WINDOW_MS / 1000) + 5],
         ]),
+        signal: AbortSignal.timeout(2_500),
       });
 
       if (res.ok) {
