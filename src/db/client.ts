@@ -1,10 +1,13 @@
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool, type PoolClient } from 'pg';
 import * as schema from './schema';
-
-const caCert = process.env.DATABASE_CA_CERT?.replace(/\\n/g, '\n');
+import { SUPABASE_ROOT_2021_CA } from './supabase-ca';
 
 const connectionString = process.env.DATABASE_URL?.trim();
+const isSupabaseHost = Boolean(connectionString && /supabase\.(?:co|com)/i.test(connectionString));
+const caCert =
+  process.env.DATABASE_CA_CERT?.replace(/\\n/g, '\n') ||
+  (isSupabaseHost ? SUPABASE_ROOT_2021_CA : undefined);
 
 if (
   process.env.NODE_ENV === 'production' &&
