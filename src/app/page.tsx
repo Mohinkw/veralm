@@ -708,7 +708,7 @@ export default function AIChatPage() {
           'fixed inset-y-0 left-0 z-40 w-72 max-w-[85vw]',
           mobileSidebarOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full pointer-events-none',
           desktopSidebarOpen
-            ? 'lg:static lg:z-auto lg:w-64 lg:translate-x-0 lg:pointer-events-auto lg:shadow-none'
+            ? 'lg:relative lg:z-40 lg:w-64 lg:translate-x-0 lg:pointer-events-auto lg:shadow-none'
             : 'lg:hidden'
         )}
       >
@@ -885,7 +885,7 @@ export default function AIChatPage() {
                   <ChevronRight className={cn('h-3.5 w-3.5 text-muted-foreground transition-transform md:rotate-0', helpMenuOpen && 'rotate-90 md:rotate-0')} />
                 </button>
                 {helpMenuOpen && (
-                  <div className="ml-4 pl-2 border-l border-border space-y-0.5 my-0.5 md:ml-0 md:border-l-0 md:my-0 md:absolute md:left-full md:bottom-0 md:pl-2 md:w-52 md:z-50">
+                  <div className="ml-4 pl-2 border-l border-border space-y-0.5 my-0.5 md:ml-0 md:border-l-0 md:my-0 md:absolute md:left-full md:-bottom-1.5 md:pl-2.5 md:w-52 md:z-50">
                     <div className="md:rounded-xl md:border md:border-border md:bg-popover md:text-popover-foreground md:shadow-lg md:p-1.5 space-y-0.5">
                       {[
                         { href: '/about', label: 'Who We Are' },

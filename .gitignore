@@ -43,6 +43,10 @@ next-env.d.ts
 .idea/
 .vscode/
 
+# Video generation folders (local only)
+/video/
+/video-hf/
+
 # Generated marketing media binaries
 marketing/**/raw/
 marketing/**/*.mp4
