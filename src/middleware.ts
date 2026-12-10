@@ -25,7 +25,7 @@ export function middleware(request: NextRequest) {
   if (hasSession(request)) return NextResponse.next();
 
   const url = request.nextUrl.clone();
-  url.pathname = pathname.startsWith('/admin') ? '/admin' : '/login';
+  url.pathname = '/login';
   url.searchParams.set('redirect', pathname);
   const res = NextResponse.redirect(url);
   res.headers.set('x-veralm-guard', 'session-required');
