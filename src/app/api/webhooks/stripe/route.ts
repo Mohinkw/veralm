@@ -194,7 +194,8 @@ export async function POST(request: NextRequest) {
       ? new Date(event.created * 1000)
       : new Date();
   const payloadHash = crypto.createHash('sha256').update(rawBody).digest('hex');
-  const eventId = event.id || `${event.type}:${payloadHash.slice(0, 24)}`;
+  const eventId = event.id || `${event.type}:${payloadHash}`;
+  if (!event.id) console.warn('[Stripe Webhook] Missing provider event.id; using payload-hash fallback (VLM-3-01).');
 
   try {
     let preFetchedExpiresAt: Date | null = null;

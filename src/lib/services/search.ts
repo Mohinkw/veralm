@@ -450,7 +450,9 @@ export async function storeQueryCache(
   regionHint?: string | null
 ): Promise<void> {
   try {
+    // Defense-in-depth (VLM-4-01): never cache empty or refusal answers.
     if (!payload.answer || payload.vaultRows.length === 0) return;
+    if (/do(?:es)? not contain|insufficient (?:evidence|information)|unable to (?:find|verify)/i.test(payload.answer)) return;
     const hash = buildCacheKey(query, categorySlug, deepMode, regionHint);
     const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     const articleIds = payload.vaultRows

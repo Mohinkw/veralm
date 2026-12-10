@@ -45,7 +45,9 @@
     "@supabase/supabase-js": "^2.119.0",
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.0",
+    "@types/turndown": "^5.0.6",
     "autoprefixer": "^10.6.2",
+    "cheerio": "^1.2.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "drizzle-orm": "^0.45.4",
@@ -64,6 +66,7 @@
     "remark-math": "^6.0.0",
     "tailwind-merge": "^3.7.0",
     "tailwindcss": "^3.4.17",
+    "turndown": "^7.2.5",
     "typescript": "^5.8.3",
     "zod": "^4.6.7"
   },

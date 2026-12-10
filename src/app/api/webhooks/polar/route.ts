@@ -190,7 +190,8 @@ export async function POST(request: NextRequest) {
 
   const eventTime = resolvePolarEventTime(event, webhookTs);
   const payloadHash = crypto.createHash('sha256').update(rawBody).digest('hex');
-  const eventId = webhookId || `${event.type || 'unknown'}:${payloadHash.slice(0, 24)}`;
+  const eventId = webhookId || `${event.type || 'unknown'}:${payloadHash}`;
+  if (!webhookId) console.warn('[Polar Webhook] Missing webhook id; using payload-hash fallback (VLM-3-01).');
 
   try {
     const outcome = await db.transaction(async (tx) => {

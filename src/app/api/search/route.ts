@@ -144,7 +144,7 @@ export async function POST(request: NextRequest) {
       effectiveSessionId = `api:${apiKeyAuth.keyPrefix}`;
     } else {
       const ip = extractClientIp(request);
-      if (await isRateLimited(`search:ip:${ip}`)) {
+      if (await isRateLimited(`search:ip:${ip}`, 30, { failClosedOnRedisError: true })) {
         return NextResponse.json(
           { error: 'Too many messages. Please slow down.' },
           { status: 429 }
