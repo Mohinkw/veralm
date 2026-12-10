@@ -47,7 +47,7 @@ export default function AboutPage() {
                 Expert creators and niche bloggers submit original, high-value articles. Every submission undergoes automated plagiarism checks, AI-detection tests, and editorial quality scoring.
               </p>
               <ul className="text-xs space-y-2 text-foreground/80">
-                <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-green-500" /> Non-exclusive AI search licensing</li>
+                <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-green-500" /> Non-exclusive AI model licensing</li>
                 <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-green-500" /> Multi-factor originality verification</li>
                 <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-green-500" /> Transparent reputation scoring</li>
               </ul>
@@ -194,7 +194,7 @@ export default function AboutPage() {
               },
               {
                 q: "Can I publish articles that are already on my personal blog?",
-                a: "Yes. VeraLM operates under a non-exclusive AI search and grounding license — you retain 100% copyright ownership and remain free to publish the same or updated work on your personal blog, Substack, or elsewhere."
+                a: "Yes. VeraLM operates under a non-exclusive AI model and grounding license — you retain 100% copyright ownership and remain free to publish the same or updated work on your personal blog, Substack, or elsewhere."
               },
               {
                 q: "How are citations determined in search answers?",

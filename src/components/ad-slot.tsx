@@ -25,8 +25,8 @@ export function AdSlot({ slot, className = '', disabled = false }: AdSlotProps) 
   const { user } = useAccount();
   const consent = useConsentState();
   const [isLocalHost, setIsLocalHost] = useState(true);
-  const client = process.env.NEXT_PUBLIC_ADSENSE_CLIENT;
-  const resolvedSlot = slot || process.env.NEXT_PUBLIC_ADSENSE_ARTICLE_SLOT;
+  const client = process.env.NEXT_PUBLIC_ADSENSE_CLIENT || 'ca-pub-7274262727880951';
+  const resolvedSlot = slot || process.env.NEXT_PUBLIC_ADSENSE_CHAT_SLOT || '7463086149';
   const pushedRef = useRef(false);
 
   useEffect(() => {
@@ -61,7 +61,7 @@ export function AdSlot({ slot, className = '', disabled = false }: AdSlotProps) 
         Advertisement
       </p>
       <ins
-        className="adsbygoogle block"
+        className="adsbygoogle"
         style={{ display: 'block' }}
         data-ad-client={client}
         data-ad-slot={resolvedSlot}

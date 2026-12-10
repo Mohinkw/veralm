@@ -369,7 +369,7 @@ export default function CreatorApplyPage() {
                       <div>
                         <p className="font-medium">I agree to the <a href="/licensing" target="_blank" rel="noopener" className="text-primary hover:underline">Creator Licensing Agreement</a> *</p>
                         <p className="text-sm text-muted-foreground mt-1">
-                          Granting VeraLM non-exclusive AI search retrieval and synthesis rights for my approved articles. 
+                          Granting VeraLM non-exclusive AI model retrieval and synthesis rights for my approved articles. 
                           I retain full copyright and all other publication, syndication, and adaptation rights.
                         </p>
                       </div>
@@ -383,7 +383,7 @@ export default function CreatorApplyPage() {
                   <dl className="space-y-3 text-sm">
                     <div className="flex flex-wrap justify-between gap-2">
                       <dt className="text-muted-foreground">Rights Granted</dt>
-                      <dd className="font-medium">Non-exclusive AI search retrieval &amp; synthesis</dd>
+                      <dd className="font-medium">Non-exclusive AI model retrieval &amp; synthesis</dd>
                     </div>
                     <div className="flex flex-wrap justify-between gap-2">
                       <dt className="text-muted-foreground">You Retain</dt>

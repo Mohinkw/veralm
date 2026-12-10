@@ -4,7 +4,6 @@ import { Award, BookOpen, ShieldCheck, Trophy } from 'lucide-react';
 import { desc, eq } from 'drizzle-orm';
 import { db } from '@/db/client';
 import { creatorProfiles } from '@/db/schema';
-import { AdSlot } from '@/components/ad-slot';
 import { Navbar } from '@/components/navbar';
 import { getSiteUrl, safeJsonLd } from '@/lib/utils';
 
@@ -122,8 +121,6 @@ export default async function LeaderboardPage() {
               </tbody>
             </table>
           </div>
-
-          <AdSlot />
         </div>
       </main>
     </div>

@@ -15,7 +15,6 @@ import { and, desc, eq, gt, isNull, or } from 'drizzle-orm';
 import { db } from '@/db/client';
 import { articles, categories, creatorProfiles } from '@/db/schema';
 import { buttonVariants } from '@/components/ui/button';
-import { AdSlot } from '@/components/ad-slot';
 import { Navbar } from '@/components/navbar';
 import { cn, getSiteUrl, safeJsonLd, sanitizeHttpUrl } from '@/lib/utils';
 
@@ -292,8 +291,6 @@ export default async function PublicCreatorProfilePage({ params }: Props) {
               </div>
             )}
           </section>
-
-          <AdSlot />
         </div>
       </main>
     </div>

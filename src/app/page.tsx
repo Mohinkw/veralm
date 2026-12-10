@@ -46,6 +46,7 @@ import { cn, formatRelativeTime } from '@/lib/utils';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { useAccount } from '@/lib/account-context';
 import { ChatLoadingStatus } from '@/components/chat-loading-status';
+import { AdSlot } from '@/components/ad-slot';
 import type { SearchArticleUsed, SearchCitation } from '@/types';
 
 const MarkdownRenderer = dynamic(
@@ -1428,6 +1429,15 @@ export default function AIChatPage() {
                                     </Link>
                                   ))}
                                 </div>
+                              )}
+
+                              {/* Chat Bottom AdSense Unit (only after response finishes streaming) */}
+                              {!(loading && msgIndex === messages.length - 1) && (
+                                <AdSlot
+                                  key={`chat-ad-${msg.id}`}
+                                  slot={process.env.NEXT_PUBLIC_ADSENSE_CHAT_SLOT || '7463086149'}
+                                  className="mt-4 mb-2"
+                                />
                               )}
                             </>
                           )}

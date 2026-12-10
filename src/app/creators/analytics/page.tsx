@@ -128,7 +128,7 @@ export default function CreatorAnalyticsPage() {
           <div>
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Attribution Analytics</h1>
             <p className="text-sm text-muted-foreground mt-0.5">
-              Analyze how often and where your knowledge passages are cited by VeraLM AI searches for {displayName}.
+              Analyze how often and where your knowledge passages are cited by VeraLM AI model responses for {displayName}.
             </p>
           </div>
 

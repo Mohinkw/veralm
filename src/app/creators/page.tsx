@@ -217,7 +217,7 @@ export default function CreatorLandingPage() {
                   2
                 </div>
                 <h4 className="font-semibold text-base mb-1">Sign Agreement</h4>
-                <p className="text-xs text-muted-foreground">Cryptographically sign the non-exclusive AI search licensing agreement.</p>
+                <p className="text-xs text-muted-foreground">Cryptographically sign the non-exclusive AI model licensing agreement.</p>
               </div>
 
               <div className="text-center p-4">

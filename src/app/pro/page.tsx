@@ -158,7 +158,7 @@ export default function VeraLMProPage() {
               <ul className="space-y-2.5 text-sm text-muted-foreground">
                 <li className="flex items-center gap-2">
                   <CheckCircle2 className="h-4 w-4 text-primary shrink-0" />
-                  Grounded AI search with verified citations
+                  Grounded AI model answers with verified citations
                 </li>
                 <li className="flex items-center gap-2">
                   <CheckCircle2 className="h-4 w-4 text-primary shrink-0" />

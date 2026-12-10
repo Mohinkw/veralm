@@ -6,9 +6,9 @@ export const CREATOR_LICENSING_AGREEMENT_VERSION = 'v1.2';
  * Canonical non-exclusive licensing agreement text stored deterministically
  * so every creator acceptance hashes an immutable legal instrument.
  */
-export const CREATOR_LICENSING_AGREEMENT_TEXT = `VeraLM Creator Non-Exclusive AI Search Licensing Agreement (${CREATOR_LICENSING_AGREEMENT_VERSION})
+export const CREATOR_LICENSING_AGREEMENT_TEXT = `VeraLM Creator Non-Exclusive AI Model Licensing Agreement (${CREATOR_LICENSING_AGREEMENT_VERSION})
 
-1. Grant of Non-Exclusive License: By submitting content to VeraLM, the Creator grants VeraLM a non-exclusive, worldwide, revocable license to index, retrieve, summarize with mandatory citation, and serve verified passages through VeraLM Search, Grounding API, and MCP tools.
+1. Grant of Non-Exclusive License: By submitting content to VeraLM, the Creator grants VeraLM a non-exclusive, worldwide, revocable license to index, retrieve, summarize with mandatory citation, and serve verified passages through the VeraLM AI Model, Grounding API, and MCP tools.
 2. Ownership & Freedom to Publish Elsewhere: Creators retain 100% copyright ownership and may republish or license their work on any other platform at any time.
 3. Revenue Sharing: VeraLM allocates up to 90% of net platform revenue (Gross Platform Revenue minus direct infrastructure, AI inference, payment processing, and verification costs) to the Creator Royalty Pool based on verified citation contribution weights, subject to the $50.00 minimum payout rollover threshold.
 4. Content Provenance & Accuracy: Creators warrant that submitted content is original (or authorized for licensed curation with explicit original attribution) and free of undisclosed automated spam or copyright infringement.

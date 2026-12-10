@@ -139,7 +139,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   };
 
   const gaMeasurementId = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID;
-  const adsenseClientId = process.env.NEXT_PUBLIC_ADSENSE_CLIENT;
+  const adsenseClientId = process.env.NEXT_PUBLIC_ADSENSE_CLIENT || 'ca-pub-7274262727880951';
   const posthogKey = process.env.NEXT_PUBLIC_POSTHOG_KEY;
   const posthogHost = process.env.NEXT_PUBLIC_POSTHOG_HOST || 'https://us.i.posthog.com';
 

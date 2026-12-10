@@ -5,7 +5,7 @@ import { Navbar } from '@/components/navbar';
 export const metadata = {
   title: 'Privacy Policy',
   description:
-    'VeraLM Privacy Policy — EU/UK GDPR, US CCPA/CPRA, and international data protection practices for AI search and creator publishing.',
+    'VeraLM Privacy Policy — EU/UK GDPR, US CCPA/CPRA, and international data protection practices for our AI model and creator publishing.',
   alternates: { canonical: '/privacy' },
 };
 

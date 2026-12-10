@@ -17,7 +17,7 @@
 | 5 | [Platform Architecture](#5-platform-architecture) |
 | 6 | [Complete Database Schema](#6-complete-database-schema) |
 | 7 | [Content Verification Pipeline](#7-content-verification-pipeline) |
-| 8 | [AI Search Engine (RAG)](#8-ai-search-engine-rag) |
+| 8 | [AI Model (RAG)](#8-ai-search-engine-rag) |
 | 9 | [Revenue Attribution System](#9-revenue-attribution-system) |
 | 10 | [All Platform Screens & Features](#10-all-platform-screens--features) |
 | 11 | [Technology Stack & Costs](#11-technology-stack--costs) |
@@ -31,7 +31,7 @@
 ## 1. What We Are Building
 
 ### The One-Line Description
-> An AI search engine where **every answer comes from verified, exclusively licensed articles written by real bloggers** — and every blogger gets paid when their knowledge is used to answer a question.
+> An AI model where **every answer comes from verified, exclusively licensed articles written by real bloggers** — and every blogger gets paid when their knowledge is used to answer a question.
 
 ### Three Products in One
 
@@ -43,7 +43,7 @@ flowchart LR
     subgraph P2["🔒 Private Knowledge Vault"]
         V["Verified articles stored\nsecurely. AI reads from here."]
     end
-    subgraph P3["🔍 AI Search Engine"]
+    subgraph P3["🔍 AI Model"]
         S["Users ask questions.\nAI answers from the vault.\nBloggers get paid."]
     end
 
@@ -55,7 +55,7 @@ flowchart LR
 
 Traditional search sends users to blogs → bloggers earn ad revenue.
 
-AI search answers questions directly → users never visit blogs → bloggers earn nothing.
+AI model answers questions directly → users never visit blogs → bloggers earn nothing.
 
 **This platform creates a new model:** Bloggers contribute knowledge directly into a licensed vault. When that knowledge is used to answer a question, they earn a share of the platform's revenue. No traffic required.
 
@@ -996,7 +996,7 @@ Routing:
 
 ---
 
-## 8. AI Search Engine (RAG)
+## 8. AI Model (RAG)
 
 ### How Every Search Works
 
@@ -1298,7 +1298,7 @@ async def run_monthly_distribution(period: str) -> None:
 | **Profile Settings** | Bio, photo, payment details, notification preferences |
 | **Appeals** | Dispute rejection/quality score, upload supporting evidence |
 
-### B. AI Search Engine (User-Facing)
+### B. AI Model (User-Facing)
 
 | Screen | Key Features |
 |---|---|
@@ -1385,7 +1385,7 @@ async def run_monthly_distribution(period: str) -> None:
 flowchart LR
     P1["Phase 1\nFoundation\nWeeks 1–6"] --> P2["Phase 2\nVerification\nWeeks 7–11"]
     P2 --> P3["Phase 3\nKnowledge Vault\nWeeks 12–16"]
-    P3 --> P4["Phase 4\nAI Search\nWeeks 17–23"]
+    P3 --> P4["Phase 4\nAI Model\nWeeks 17–23"]
     P4 --> P5["Phase 5\nMonetization\nWeeks 24–30"]
     P5 --> P6["Phase 6\nPublic Launch\nWeeks 31–36"]
 ```
@@ -1456,7 +1456,7 @@ flowchart LR
 
 ---
 
-### Phase 4 — AI Search Engine (Weeks 17–23)
+### Phase 4 — AI Model (Weeks 17–23)
 **Goal:** Users search and receive AI-generated answers with citations.
 
 | # | Task | Days | Priority |
@@ -1566,7 +1566,7 @@ flowchart LR
 |---|---|
 | Rights granted | Explicit: store, embed, vectorize, generate answers from, display excerpt. NOT: unlimited sublicense without consent. |
 | AI processing | Must explicitly state: content will be processed by AI for search retrieval |
-| Exclusivity scope | "Exclusive AI search retrieval rights" — not global publication rights |
+| Exclusivity scope | "Exclusive AI model retrieval rights" — not global publication rights |
 | Duration | Minimum 6 months, maximum 24 months per article, renewable |
 | Withdrawal | Creator can withdraw with 30 days notice; already-attributed earnings are paid |
 | Formula changes | 30 days notice before any change to revenue split or contribution formula |
@@ -1588,7 +1588,7 @@ flowchart LR
 ### Recommended Launch Niche: Technology Reviews
 
 **Why:**
-- High query volume in AI search
+- High query volume in AI model
 - Creators are tech-comfortable, understand AI value
 - Content has clear freshness signals (product releases)
 - Advertisers pay premium CPMs for tech audience

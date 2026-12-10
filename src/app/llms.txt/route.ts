@@ -80,7 +80,7 @@ export async function GET() {
       '> VeraLM is an expert-contributed, verified human AI knowledge platform with transparent source attribution.',
       '',
       '## Endpoints',
-      `- [Home](${baseUrl}/): AI search and verified Knowledge Vault answers`,
+      `- [Home](${baseUrl}/): Grounded AI model and verified Knowledge Vault answers`,
       `- [Knowledge Categories](${baseUrl}/categories): Browse verified domains`,
       `- [Developer Portal](${baseUrl}/developers): Grounding REST API and MCP documentation`,
       `- [AI Licensing](${baseUrl}/licensing): Content licensing and attribution terms`,
