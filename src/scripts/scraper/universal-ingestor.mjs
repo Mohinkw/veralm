@@ -59,9 +59,15 @@ function chunkMd(md, maxChars=1500){
   return chunks.slice(0,24);
 }
 async function fetchText(url){
-  const r = await fetch(url,{headers:{'User-Agent':'VeraLM-Knowledge-Ingestor/1.0 (+https://veralm.com)'}});
-  if(!r.ok) throw new Error(`HTTP ${r.status} ${url}`);
-  return r.text();
+  let lastErr;
+  for(let attempt=0; attempt<3; attempt++){
+    try{
+      const r = await fetch(url,{headers:{'User-Agent':'VeraLM-Knowledge-Ingestor/1.0 (+https://veralm.com)'}});
+      if(!r.ok) throw new Error(`HTTP ${r.status} ${url}`);
+      return await r.text();
+    }catch(e){ lastErr=e; await new Promise(res=>setTimeout(res, 1000*(attempt+1))); }
+  }
+  throw lastErr;
 }
 async function extract(item, domain){
   const canonicalUrl = typeof item==='string'?item:item.url;
@@ -150,20 +156,21 @@ async function main(){
         const sourceLinks = [{title:domain.publisher,url:canonicalUrl}];
         const tags = domain.tags||[catSlug,(domain.name||'').toLowerCase().replace(/[^a-z0-9]+/g,'-')].filter(Boolean);
         if(dryRun){ console.log(`[dry] ${title} (${m.wordCount}w, ${images.length} imgs) <- ${canonicalUrl}`); inserted++; continue; }
-        await pool.query('BEGIN');
+        const client = await pool.connect();
         let articleId;
         try{
-          const ins = await pool.query(`INSERT INTO articles (creator_id,category_id,title,slug,content,content_format,excerpt,word_count,tags,references_json,source_links,images_json,status,licensing_status,license_type,provenance_role,original_publisher,original_url,submitted_at,approved_at,composite_quality_score,originality_score,ai_probability_score,freshness_status) VALUES ($1,$2,$3,$4,$5,'markdown',$6,$7,$8,$9,$10,$11,'approved','active',$12,'licensed_curator',$13,$14,NOW(),NOW(),$15,'92.00','8.00','current') RETURNING id`,
+          await client.query('BEGIN');
+          const ins = await client.query(`INSERT INTO articles (creator_id,category_id,title,slug,content,content_format,excerpt,word_count,tags,references_json,source_links,images_json,status,licensing_status,license_type,provenance_role,original_publisher,original_url,submitted_at,approved_at,composite_quality_score,originality_score,ai_probability_score,freshness_status) VALUES ($1,$2,$3,$4,$5,'markdown',$6,$7,$8,$9,$10,$11,'approved','active',$12,'licensed_curator',$13,$14,NOW(),NOW(),$15,'92.00','8.00','current') RETURNING id`,
             [creatorId,cat.id,title,slugify(title),markdown,excerpt||title,m.wordCount,tags,JSON.stringify(references),JSON.stringify(sourceLinks),JSON.stringify(images||[]),domain.license,domain.publisher,canonicalUrl,m.composite]);
           articleId = ins.rows[0].id;
           const chunks = chunkMd(markdown);
           for(let i=0;i<chunks.length;i++){
             const ctx = `Article: ${title} | Category: ${cat.name} | Author: ${authorName}\n\n${chunks[i].text}`;
             const emb = await embed(ctx,keys);
-            if(emb){ await pool.query(`INSERT INTO article_embeddings (article_id,chunk_index,chunk_text,chunk_heading,is_intro_chunk,embedding,embedding_model,token_count) VALUES ($1,$2,$3,$4,$5,$6::vector,'gemini-embedding-001',$7) ON CONFLICT (article_id,chunk_index) DO NOTHING`,[articleId,i,chunks[i].text,chunks[i].heading,chunks[i].isIntro||false,`[${emb.join(',')}]`,Math.ceil(chunks[i].text.length/4)]); embedded++; }
+            if(emb){ await client.query(`INSERT INTO article_embeddings (article_id,chunk_index,chunk_text,chunk_heading,is_intro_chunk,embedding,embedding_model,token_count) VALUES ($1,$2,$3,$4,$5,$6::vector,'gemini-embedding-001',$7) ON CONFLICT (article_id,chunk_index) DO NOTHING`,[articleId,i,chunks[i].text,chunks[i].heading,chunks[i].isIntro||false,`[${emb.join(',')}]`,Math.ceil(chunks[i].text.length/4)]); embedded++; }
           }
-          await pool.query('COMMIT');
-        }catch(e){ await pool.query('ROLLBACK'); throw e; }
+          await client.query('COMMIT');
+        }catch(e){ await client.query('ROLLBACK').catch(()=>{}); throw e; } finally { client.release(); }
         existing.titles.add(title.toLowerCase()); existing.urls.add(canonicalUrl);
         inserted++;
         console.log(`[universal] + ${title} (${m.wordCount}w) id=${articleId}`);
