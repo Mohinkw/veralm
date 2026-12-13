@@ -129,7 +129,7 @@ export async function requireCreator(request: NextRequest) {
         slug,
         bio: 'VeraLM Verified Knowledge Contributor',
         primary_categories: ['Technology'],
-        onboarding_completed: true,
+        onboarding_completed: false,
         is_active: true,
       })
       .select('id, is_active')
