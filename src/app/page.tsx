@@ -1011,7 +1011,7 @@ export default function AIChatPage() {
       {/* ════════════ MAIN CONTENT ════════════ */}
       <main className="flex-1 flex flex-col min-w-0 relative bg-background">
         {/* Floating Topbar */}
-        <header className="absolute top-0 left-0 right-0 z-10 flex items-center justify-between px-3 sm:px-4 py-3 pointer-events-none gap-2">
+        <header className="absolute top-0 left-0 right-0 z-20 flex items-center justify-between px-3 sm:px-4 py-3 bg-background/90 backdrop-blur-md border-b border-border/40 gap-2">
           <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto shrink-0">
             <button
               type="button"
@@ -1091,15 +1091,19 @@ export default function AIChatPage() {
         {isEmpty && (
           <div className="flex-1 flex flex-col items-center justify-center px-4 pb-12 pt-20 overflow-y-auto">
             <div className="w-full max-w-2xl text-center space-y-6">
-              <div className="space-y-2">
-                <div className="inline-flex items-center justify-center gap-3">
+              <div className="space-y-2.5">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
+                  <Sparkles className="h-3 w-3" />
+                  Next-Generation Human-Powered AI
+                </div>
+                <div className="flex items-center justify-center gap-3">
                   <VeraLMLogo className="h-11 w-11 rounded-2xl" size={44} />
                   <h1 className="text-3xl sm:text-4xl font-bold tracking-tight">
                     VeraLM
                   </h1>
                 </div>
                 <p className="text-xs sm:text-sm text-muted-foreground max-w-md mx-auto">
-                  Based on human-written content only, with verified sources and zero hallucination.
+                  Powered exclusively by verified human experts — every answer cites real authors and shares royalties.
                 </p>
               </div>
 
@@ -1362,6 +1366,9 @@ export default function AIChatPage() {
                                       <BookOpen className="h-3.5 w-3.5 text-primary" />
                                       {msg.response.articles_used.length} Verified Knowledge Source
                                       {msg.response.articles_used.length !== 1 ? 's' : ''}
+                                      <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
+                                        Human-Powered · Authors Paid
+                                      </span>
                                     </span>
                                     {msg.sourcesOpen ? (
                                       <ChevronUp className="h-3.5 w-3.5 text-muted-foreground" />

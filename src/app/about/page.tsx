@@ -16,7 +16,7 @@ export default function AboutPage() {
         <div className="container mx-auto px-4 max-w-4xl text-center">
           <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-primary/10 text-primary text-xs font-semibold mb-6">
             <Sparkles className="h-3.5 w-3.5" />
-            <span>The VeraLM Model</span>
+            <span>Next-Generation Human-Powered AI</span>
           </div>
           <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight mb-6">
             Reinventing Search to Compensate Human Knowledge

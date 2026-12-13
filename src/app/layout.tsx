@@ -32,7 +32,7 @@ const siteUrl = getSiteUrl();
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
-    default: 'VeraLM - The Frontier AI Model Powered by Real Human Knowledge',
+    default: 'VeraLM — Next-Generation Human-Powered AI Model',
     template: '%s | VeraLM',
   },
   description:
@@ -77,7 +77,7 @@ export const metadata: Metadata = {
     type: 'website',
     locale: 'en_US',
     url: siteUrl,
-    title: 'VeraLM - The Frontier AI Model Powered by Real Human Knowledge',
+    title: 'VeraLM — Next-Generation Human-Powered AI Model',
     description:
       'Get verified AI answers grounded in expert-authored Knowledge Vault articles, complete with real citations and fair creator royalties.',
     siteName: 'VeraLM',
@@ -92,7 +92,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'VeraLM - The Frontier AI Model Powered by Real Human Knowledge',
+    title: 'VeraLM — Next-Generation Human-Powered AI Model',
     description:
       'Get verified AI answers grounded in expert-authored Knowledge Vault articles, complete with real citations and fair creator royalties.',
     images: ['/opengraph-image'],
