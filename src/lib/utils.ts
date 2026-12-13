@@ -6,6 +6,10 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+export function escapeSourceTag(text: string): string {
+  return text.replace(/<(\/?verified_source\b[^>]*)>/gi, '&lt;$1&gt;');
+}
+
 export function formatCurrency(amount: number, currency = 'USD'): string {
   return new Intl.NumberFormat('en-US', {
     style: 'currency',

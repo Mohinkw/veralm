@@ -486,11 +486,9 @@ export async function storeQueryCache(
   }
 }
 
-function escapeSourceTag(text: string): string {
-  return text.replace(/<(\/?verified_source\b[^>]*)>/gi, '&lt;$1&gt;');
-}
+import { escapeSourceTag } from '@/lib/utils';
 
-export { extractCitedIndices };
+export { escapeSourceTag, extractCitedIndices };
 
 function buildSearchPrompts(
   query: string,

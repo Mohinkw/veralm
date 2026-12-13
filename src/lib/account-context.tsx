@@ -150,6 +150,16 @@ export function AccountProvider({ children }: { children: React.ReactNode }) {
     setMode('user');
   };
 
+  useEffect(() => {
+    if (typeof document === 'undefined' || isLoading) return;
+    const secure = window.location.protocol === 'https:' ? '; Secure' : '';
+    if (user.isLoggedIn) {
+      document.cookie = `veralm_has_session=1; Path=/; Max-Age=2592000; SameSite=Lax${secure}`;
+    } else {
+      document.cookie = `veralm_has_session=; Path=/; Max-Age=0; SameSite=Lax${secure}`;
+    }
+  }, [user.isLoggedIn, isLoading]);
+
   return (
     <AccountContext.Provider
       value={{ mode, setMode, toggleMode, user, isLoading, refreshProStatus, logout }}
