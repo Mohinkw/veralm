@@ -112,8 +112,14 @@ export async function authenticateAndMeterApiKey(
       return { error: NextResponse.json({ error: 'Account is suspended.' }, { status: 403 }) };
     }
 
-    const lastLoginRef = user.lastSignIn ?? key.createdAt;
-    if (now.getTime() - lastLoginRef.getTime() > INACTIVITY_DISABLE_MS) {
+    const activityDates = [user.lastSignIn, key.lastUsedAt, key.createdAt].filter(
+      (d): d is Date => d instanceof Date && !Number.isNaN(d.getTime())
+    );
+    const lastActivityAt =
+      activityDates.length > 0
+        ? new Date(Math.max(...activityDates.map((d) => d.getTime())))
+        : now;
+    if (now.getTime() - lastActivityAt.getTime() > INACTIVITY_DISABLE_MS) {
       if (key.isActive) {
         await tx
           .update(apiKeys)
@@ -222,9 +228,23 @@ export async function authenticateAndMeterApiKey(
           },
         };
       }
+      // Do NOT overflow to wallet billing if the hourly burst cap was hit while monthly quota remains
+      const currentHourlyUsed =
+        key.hourlyWindowStart && key.hourlyWindowStart > hourThreshold ? key.hourlyRequestsUsed : 0;
+      if (currentHourlyUsed >= limits.hourlyLimit) {
+        return {
+          error: NextResponse.json(
+            {
+              error: `Hourly rate limit reached (${limits.hourlyLimit} requests/hour on ${limits.plan} plan).`,
+              code: 'hourly_rate_limit_exceeded',
+            },
+            { status: 429 }
+          ),
+        };
+      }
     }
 
-    // 2. PAYG or wallet overflow: atomically check burst cap + deduct wallet + write ledger
+    // 2. PAYG or wallet overflow (monthly quota exhausted): atomically check burst cap + deduct wallet + write ledger
     const [meteredPayg] = await tx
       .update(apiKeys)
       .set({

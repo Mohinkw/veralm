@@ -245,7 +245,7 @@ export async function POST(request: NextRequest) {
     const rawSub = Number(body.subscriptionRevenue ?? 0);
     const rawAd = Number(body.adRevenue ?? 0);
     const rawEnterprise = body.enterpriseRevenue !== undefined ? Number(body.enterpriseRevenue) : null;
-    const rawInfra = Number(body.infrastructureCost ?? 45);
+    const rawInfra = body.infrastructureCost !== undefined ? Number(body.infrastructureCost) : null;
     const rawAiCost = body.aiInferenceCost !== undefined ? Number(body.aiInferenceCost) : null;
     const rawPayCost = body.paymentProcessingCost !== undefined ? Number(body.paymentProcessingCost) : null;
     const rawPlagCost = body.plagiarismApiCost !== undefined ? Number(body.plagiarismApiCost) : null;
@@ -254,7 +254,7 @@ export async function POST(request: NextRequest) {
     if (
       !Number.isFinite(rawSub) ||
       !Number.isFinite(rawAd) ||
-      !Number.isFinite(rawInfra) ||
+      (rawInfra !== null && !Number.isFinite(rawInfra)) ||
       (rawEnterprise !== null && !Number.isFinite(rawEnterprise)) ||
       (rawAiCost !== null && !Number.isFinite(rawAiCost)) ||
       (rawPayCost !== null && !Number.isFinite(rawPayCost)) ||
@@ -270,6 +270,7 @@ export async function POST(request: NextRequest) {
           id: platformRevenue.id,
           status: platformRevenue.status,
           enterpriseRevenue: platformRevenue.enterpriseRevenue,
+          infrastructureCost: platformRevenue.infrastructureCost,
           aiInferenceCost: platformRevenue.aiInferenceCost,
           paymentProcessingCost: platformRevenue.paymentProcessingCost,
           plagiarismApiCost: platformRevenue.plagiarismApiCost,
@@ -298,7 +299,10 @@ export async function POST(request: NextRequest) {
         0,
         rawEnterprise !== null ? rawEnterprise : Number(existing?.enterpriseRevenue ?? 0)
       );
-      const infrastructureCost = Math.max(0, rawInfra);
+      const infrastructureCost = Math.max(
+        0,
+        rawInfra !== null ? rawInfra : Number(existing?.infrastructureCost ?? 45)
+      );
       const aiInferenceCost = Math.max(
         0,
         rawAiCost !== null ? rawAiCost : Number(existing?.aiInferenceCost ?? 0)

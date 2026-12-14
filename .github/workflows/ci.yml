@@ -28,6 +28,12 @@ jobs:
       - name: Run unit & security tests
         run: npm test
 
+      - name: Production build check
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: https://ci-placeholder.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder-anon-key
+        run: npm run build
+
       - name: Dependency vulnerability audit
         # Transitive highs in next (postcss) and inngest (zod v3) have no non-breaking fix on Next 15 / Inngest 4
         run: npm audit --audit-level=critical

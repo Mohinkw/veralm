@@ -189,7 +189,7 @@ export async function GET(request: NextRequest) {
       const slugBase = generateSlug(app.fullName) || 'creator';
       const slug = `${slugBase}-${existingUser.id.slice(0, 8)}`;
 
-      const { data: existingProfile } = await supabase
+      const { data: existingProfile, error: profileErr } = await supabase
         .from('creator_profiles')
         .upsert(
           {
@@ -210,21 +210,29 @@ export async function GET(request: NextRequest) {
         .select('id')
         .single();
 
-      if (existingProfile) {
-        await supabase
-          .from('licensing_agreements')
-          .update({ is_current: false })
-          .eq('creator_id', existingProfile.id)
-          .eq('is_current', true);
+      if (profileErr || !existingProfile) {
+        console.error('[Creator Apply Verify] Profile upsert error:', profileErr);
+        return NextResponse.json({ error: 'Unable to provision creator profile.' }, { status: 500 });
+      }
 
-        await supabase.from('licensing_agreements').insert({
-          creator_id: existingProfile.id,
-          agreement_version: app.agreementVersion,
-          agreement_text_hash: app.agreementTextHash,
-          ip_address: app.ipAddress,
-          user_agent: app.userAgent,
-          is_current: true,
-        });
+      await supabase
+        .from('licensing_agreements')
+        .update({ is_current: false })
+        .eq('creator_id', existingProfile.id)
+        .eq('is_current', true);
+
+      const { error: agreeErr } = await supabase.from('licensing_agreements').insert({
+        creator_id: existingProfile.id,
+        agreement_version: app.agreementVersion,
+        agreement_text_hash: app.agreementTextHash,
+        ip_address: app.ipAddress,
+        user_agent: app.userAgent,
+        is_current: true,
+      });
+
+      if (agreeErr) {
+        console.error('[Creator Apply Verify] Agreement insert error:', agreeErr);
+        return NextResponse.json({ error: 'Unable to record creator licensing agreement.' }, { status: 500 });
       }
 
       await db
@@ -248,12 +256,16 @@ export async function GET(request: NextRequest) {
     const slugBase = generateSlug(app.fullName) || 'creator';
     const slug = `${slugBase}-${userId.slice(0, 8)}`;
 
-    await supabase.from('users').upsert(
+    const { error: userErr } = await supabase.from('users').upsert(
       { id: userId, email: app.email, role: 'creator', is_active: true },
       { onConflict: 'id', ignoreDuplicates: true }
     );
+    if (userErr) {
+      console.error('[Creator Apply Verify] User upsert error:', userErr);
+      return NextResponse.json({ error: 'Unable to provision creator user.' }, { status: 500 });
+    }
 
-    const { data: profile } = await supabase
+    const { data: profile, error: newProfileErr } = await supabase
       .from('creator_profiles')
       .upsert(
         {
@@ -275,15 +287,22 @@ export async function GET(request: NextRequest) {
       .select('id')
       .single();
 
-    if (profile) {
-      await supabase.from('licensing_agreements').insert({
-        creator_id: profile.id,
-        agreement_version: app.agreementVersion,
-        agreement_text_hash: app.agreementTextHash,
-        ip_address: app.ipAddress,
-        user_agent: app.userAgent,
-        is_current: true,
-      });
+    if (newProfileErr || !profile) {
+      console.error('[Creator Apply Verify] New profile upsert error:', newProfileErr);
+      return NextResponse.json({ error: 'Unable to provision creator profile.' }, { status: 500 });
+    }
+
+    const { error: newAgreeErr } = await supabase.from('licensing_agreements').insert({
+      creator_id: profile.id,
+      agreement_version: app.agreementVersion,
+      agreement_text_hash: app.agreementTextHash,
+      ip_address: app.ipAddress,
+      user_agent: app.userAgent,
+      is_current: true,
+    });
+    if (newAgreeErr) {
+      console.error('[Creator Apply Verify] New agreement insert error:', newAgreeErr);
+      return NextResponse.json({ error: 'Unable to record creator licensing agreement.' }, { status: 500 });
     }
 
     await db

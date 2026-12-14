@@ -34,6 +34,18 @@ function asMetadata(value: unknown): Record<string, string> {
   return out;
 }
 
+function extractSubscriptionPeriodEnd(sub: StripeObject): number | null {
+  const topLevel = asNumber(sub.current_period_end);
+  if (topLevel) return topLevel;
+  const items = sub.items as StripeObject | undefined;
+  const data = Array.isArray(items?.data) ? (items.data as StripeObject[]) : [];
+  for (const item of data) {
+    const itemEnd = asNumber(item?.current_period_end);
+    if (itemEnd) return itemEnd;
+  }
+  return null;
+}
+
 async function fetchSubscriptionPeriodEnd(subscriptionId: string): Promise<Date | null> {
   const stripeKey = process.env.STRIPE_SECRET_KEY;
   if (!stripeKey) return null;
@@ -45,7 +57,7 @@ async function fetchSubscriptionPeriodEnd(subscriptionId: string): Promise<Date 
     });
     if (!res.ok) return null;
     const sub = (await res.json()) as StripeObject;
-    const periodEnd = asNumber(sub.current_period_end);
+    const periodEnd = extractSubscriptionPeriodEnd(sub);
     return periodEnd ? new Date(periodEnd * 1000) : null;
   } catch {
     return null;
@@ -384,7 +396,7 @@ export async function POST(request: NextRequest) {
           const customerId = asString(obj.customer);
           const subscriptionId = asString(obj.id);
           const userId = metadata.userId || null;
-          const periodEnd = asNumber(obj.current_period_end);
+          const periodEnd = extractSubscriptionPeriodEnd(obj);
 
           if (status === 'active' || status === 'trialing') {
             await updateUserSubscriptionTx(tx, {
