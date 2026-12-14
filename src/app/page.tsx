@@ -1438,12 +1438,13 @@ export default function AIChatPage() {
                                 </div>
                               )}
 
-                              {/* Chat Bottom AdSense Unit (only after response finishes streaming) */}
+                              {/* Chat Bottom AdSense Unit (temporarily hidden until ads are active) */}
                               {!(loading && msgIndex === messages.length - 1) && (
                                 <AdSlot
                                   key={`chat-ad-${msg.id}`}
                                   slot={process.env.NEXT_PUBLIC_ADSENSE_CHAT_SLOT || '7463086149'}
                                   className="mt-4 mb-2"
+                                  disabled
                                 />
                               )}
                             </>
