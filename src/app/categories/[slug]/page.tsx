@@ -164,88 +164,29 @@ export default async function CategoryHubPage({ params }: Props) {
             </p>
           </div>
 
-          {/* Top Experts in Category */}
-          {experts.length > 0 && (
-            <section className="space-y-3">
-              <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
-                <Users className="h-4 w-4 text-primary" />
-                Top Verified Contributors
-              </h2>
-              <div className="flex flex-wrap gap-2.5">
-                {experts.map((exp) => (
-                  <Link
-                    key={exp.slug}
-                    href={`/creators/${exp.slug}`}
-                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-card border border-border hover:border-primary/40 text-xs font-medium transition-colors"
-                  >
-                    <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-                    <span>{exp.name}</span>
-                    <span className="text-muted-foreground">({exp.count})</span>
-                  </Link>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* Crawlable Article Teaser Index */}
-          <section className="space-y-4">
-            <div className="flex items-center justify-between">
+          {/* Protected Knowledge Vault Notice (No Bulk Article Directory) */}
+          <section className="bg-card border border-border rounded-2xl p-6 sm:p-8 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-xl font-bold flex items-center gap-2">
                 <BookOpen className="h-5 w-5 text-primary" />
-                Verified Topic Index ({hubArticles.length})
+                {hubArticles.length} Verified Expert Publications in {category.name}
               </h2>
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 px-3 py-1 rounded-full">
+                <ShieldCheck className="h-3.5 w-3.5" />
+                Protected by VeraLM Knowledge Vault
+              </span>
             </div>
-
-            {hubArticles.length === 0 ? (
-              <div className="p-8 rounded-xl border border-dashed border-border text-center text-sm text-muted-foreground">
-                Publications in {category.name} are currently being indexed.
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {hubArticles.map((art) => (
-                  <article
-                    key={art.id}
-                    className="bg-card border border-border rounded-xl p-5 flex flex-col justify-between gap-4 hover:border-primary/40 transition-colors"
-                  >
-                    <div className="space-y-2">
-                      <h3 className="font-semibold text-base leading-snug">{art.title}</h3>
-                      {art.excerpt && (
-                        <p className="text-xs text-muted-foreground line-clamp-3">
-                          {art.excerpt}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-border/60 text-xs">
-                      <Link
-                        href={`/creators/${art.authorSlug}`}
-                        className="font-medium text-primary hover:underline py-1"
-                      >
-                        {art.authorName}
-                      </Link>
-                      <div className="flex items-center gap-3 text-muted-foreground">
-                        <span className="inline-flex items-center gap-1">
-                          <Award className="h-3 w-3 text-primary" />
-                          {art.totalQueryContributions}
-                        </span>
-                        <Link
-                          href={`/articles/${art.slug}`}
-                          className="font-semibold text-foreground hover:text-primary py-1"
-                        >
-                          Read →
-                        </Link>
-                        <Link
-                          href={`/?q=${encodeURIComponent(art.title)}`}
-                          className="font-semibold text-foreground hover:text-primary py-1"
-                        >
-                          Ask AI →
-                        </Link>
-                      </div>
-                    </div>
-                  </article>
-                ))}
-              </div>
-            )}
+            <p className="text-sm text-muted-foreground leading-relaxed">
+              Articles in {category.name} are not listed in bulk public directories to prevent unauthorized AI scraping. Ask VeraLM any question in {category.name} to receive a grounded, human-written answer with clickable source citations.
+            </p>
+            <div>
+              <Link
+                href={`/?category=${encodeURIComponent(category.slug)}&q=${encodeURIComponent(category.name)}`}
+                className={cn(buttonVariants({ size: 'sm' }), 'gap-1.5 text-xs')}
+              >
+                Ask VeraLM about {category.name}
+              </Link>
+            </div>
           </section>
         </div>
       </main>

@@ -189,7 +189,7 @@ export default async function PublicCreatorProfilePage({ params }: Props) {
                   <div className="text-[11px] text-muted-foreground uppercase tracking-wider">
                     Verified Articles
                   </div>
-                  <div className="text-xl font-bold">{published.length}</div>
+                  <div className="text-xl font-bold">{creator.totalArticlesApproved}</div>
                 </div>
                 <div className="px-3.5 py-2 rounded-xl bg-muted/50 border border-border">
                   <div className="text-[11px] text-muted-foreground uppercase tracking-wider">
@@ -220,76 +220,22 @@ export default async function PublicCreatorProfilePage({ params }: Props) {
             )}
           </section>
 
-          {/* Published Knowledge Contributions (Public Teasers Only) */}
-          <section className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl font-bold flex items-center gap-2">
-                <BookOpen className="h-5 w-5 text-primary" />
-                Verified Knowledge Contributions
-              </h2>
-              <span className="text-xs text-muted-foreground">
-                Full texts protected by VeraLM Citation Pass
-              </span>
+          {/* Knowledge Vault Protection Notice (No Bulk Article Directory) */}
+          <section className="bg-card border border-border rounded-2xl p-6 sm:p-8 text-center space-y-4">
+            <h2 className="text-xl font-bold">
+              Protected by the VeraLM Knowledge Vault
+            </h2>
+            <p className="text-sm text-muted-foreground max-w-xl mx-auto">
+              To prevent unauthorized scraping and protect creator royalties, individual articles are surfaced directly inside verified AI answers with live citations rather than bulk public directories.
+            </p>
+            <div>
+              <Link
+                href="/"
+                className={cn(buttonVariants({ size: 'sm' }), 'gap-1.5 text-xs')}
+              >
+                Ask VeraLM AI
+              </Link>
             </div>
-
-            {published.length === 0 ? (
-              <div className="p-8 rounded-xl border border-dashed border-border text-center text-sm text-muted-foreground">
-                No public publications listed yet.
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {published.map((art) => (
-                  <article
-                    key={art.id}
-                    className="bg-card border border-border rounded-xl p-5 hover:border-primary/40 transition-colors space-y-2.5"
-                  >
-                    <div className="flex items-start justify-between gap-4">
-                      <div>
-                        <h3 className="font-semibold text-base leading-snug">{art.title}</h3>
-                        <div className="flex items-center gap-3 text-xs text-muted-foreground mt-1 flex-wrap">
-                          {art.categorySlug && art.categoryName && (
-                            <Link
-                              href={`/categories/${art.categorySlug}`}
-                              className="text-primary hover:underline font-medium"
-                            >
-                              {art.categoryName}
-                            </Link>
-                          )}
-                          {art.wordCount && <span>{art.wordCount} words</span>}
-                          {art.approvedAt && (
-                            <span className="inline-flex items-center gap-1">
-                              <Calendar className="h-3 w-3" />
-                              {new Date(art.approvedAt).toLocaleDateString('en-US', {
-                                month: 'short',
-                                year: 'numeric',
-                              })}
-                            </span>
-                          )}
-                          <span className="inline-flex items-center gap-1">
-                            <Award className="h-3 w-3 text-primary" />
-                            {art.totalQueryContributions} AI citations
-                          </span>
-                        </div>
-                      </div>
-
-                      <Link
-                        href={`/?q=${encodeURIComponent(art.title)}`}
-                        className={cn(buttonVariants({ size: 'sm', variant: 'outline' }), 'shrink-0 text-xs gap-1.5')}
-                      >
-                        <Sparkles className="h-3.5 w-3.5" />
-                        Query AI
-                      </Link>
-                    </div>
-
-                    {art.excerpt && (
-                      <p className="text-sm text-muted-foreground line-clamp-2">
-                        {art.excerpt}
-                      </p>
-                    )}
-                  </article>
-                ))}
-              </div>
-            )}
           </section>
         </div>
       </main>

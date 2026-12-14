@@ -1092,8 +1092,7 @@ export default function AIChatPage() {
           <div className="flex-1 flex flex-col items-center justify-center px-4 pb-12 pt-20 overflow-y-auto">
             <div className="w-full max-w-2xl text-center space-y-6">
               <div className="space-y-2.5">
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
-                  <Sparkles className="h-3 w-3" />
+                <div className="inline-flex items-center px-3 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
                   Next-Generation Human-Powered AI
                 </div>
                 <div className="flex items-center justify-center gap-3">
@@ -1171,37 +1170,6 @@ export default function AIChatPage() {
                   </div>
                 </div>
               </form>
-
-              {/* Compact Internal Links for Navigation & SEO */}
-              <nav
-                aria-label="Explore VeraLM"
-                className="pt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs font-medium text-muted-foreground"
-              >
-                  <Link href="/categories" className="hover:text-primary transition-colors">
-                    Browse Categories
-                  </Link>
-                  <Link href="/creators" className="hover:text-primary transition-colors">
-                    Creator Studio
-                  </Link>
-                  <Link href="/leaderboard" className="hover:text-primary transition-colors">
-                    Top Creators
-                  </Link>
-                  <Link href="/developers" className="hover:text-primary transition-colors">
-                    Grounding API &amp; MCP
-                  </Link>
-                  <Link href="/pro" className="hover:text-primary transition-colors">
-                    VeraLM Pro
-                  </Link>
-                  <Link href="/blog" className="hover:text-primary transition-colors">
-                    Blog
-                  </Link>
-                  <Link href="/licensing" className="hover:text-primary transition-colors">
-                    Creator Licensing
-                  </Link>
-                  <Link href="/about" className="hover:text-primary transition-colors">
-                    About VeraLM
-                  </Link>
-              </nav>
 
               <div className="pt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                 <Link href="/creators" className="text-primary hover:underline whitespace-nowrap">

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { Sparkles, ShieldCheck, Database, Search, DollarSign, ArrowRight, CheckCircle2, Lock, Award, FileText, HelpCircle } from 'lucide-react';
+import { ShieldCheck, Database, Search, DollarSign, CheckCircle2, Lock, Award, FileText, HelpCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Navbar } from '@/components/navbar';
 
@@ -14,16 +14,15 @@ export default function AboutPage() {
       {/* Hero Header */}
       <section className="py-20 bg-muted/20 border-b border-border">
         <div className="container mx-auto px-4 max-w-4xl text-center">
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-primary/10 text-primary text-xs font-semibold mb-6">
-            <Sparkles className="h-3.5 w-3.5" />
+          <div className="inline-flex items-center px-3 py-1.5 rounded-full bg-primary/10 text-primary text-xs font-semibold mb-6">
             <span>Next-Generation Human-Powered AI</span>
           </div>
           <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight mb-6">
-            Reinventing Search to Compensate Human Knowledge
+            The Next-Generation Human-Powered AI Model
           </h1>
           <p className="text-lg text-muted-foreground max-w-2xl mx-auto leading-relaxed">
-            Traditional AI scrapers ingest blogger content without permission or compensation.
-            VeraLM builds a licensed, verified knowledge vault where every answer pays the author who provided the insight.
+            Traditional AI models scrape the open web, hallucinate answers, and pay human experts nothing.
+            VeraLM delivers verified, human-written AI answers with clickable citations—and distributes up to 90% of net revenue directly to the authors who wrote the knowledge.
           </p>
         </div>
       </section>
@@ -74,9 +73,9 @@ export default function AboutPage() {
                 <Search className="h-6 w-6" />
               </div>
               <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">Pillar 3</span>
-              <h3 className="text-xl font-bold mt-1 mb-3">Frontier Grounded AI Model</h3>
+              <h3 className="text-xl font-bold mt-1 mb-3">Human-Powered AI Answers</h3>
               <p className="text-sm text-muted-foreground leading-relaxed mb-6">
-                Users prompt the VeraLM AI model and receive source-grounded intelligence with inline citations synthesized from verified creator publications. Every cited piece of knowledge attributes royalties back to its author.
+                Users prompt the VeraLM AI model and receive accurate, human-written intelligence with inline citations synthesized exclusively from verified expert articles—eliminating unverified web-scraping hallucinations.
               </p>
               <ul className="text-xs space-y-2 text-foreground/80">
                 <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-green-500" /> Source-cited grounded answers</li>
@@ -226,7 +225,7 @@ export default function AboutPage() {
 
       {/* Footer */}
       <footer className="py-8 text-center text-xs text-muted-foreground border-t border-border">
-        © 2026 VeraLM Inc. AI-Powered Creator-Licensed Content Publishing &amp; Knowledge Search Platform.
+        © 2026 VeraLM Inc. Next-Generation Human-Powered AI Model &amp; Creator-Licensed Knowledge Platform.
       </footer>
     </div>
   );

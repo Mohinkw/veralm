@@ -46,7 +46,6 @@ export default async function LeaderboardPage() {
       '@type': 'ListItem',
       position: idx + 1,
       name: c.displayName,
-      url: `${siteUrl}/creators/${c.slug}`,
     })),
   };
 
@@ -91,13 +90,10 @@ export default async function LeaderboardPage() {
                       {idx + 1}
                     </td>
                     <td className="py-3.5 px-4">
-                      <Link
-                        href={`/creators/${leader.slug}`}
-                        className="font-semibold text-foreground hover:text-primary inline-flex items-center gap-1.5"
-                      >
+                      <span className="font-semibold text-foreground inline-flex items-center gap-1.5">
                         {leader.displayName}
                         <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                      </Link>
+                      </span>
                       {leader.qualifications && (
                         <div className="text-xs text-muted-foreground mt-0.5">
                           {leader.qualifications}

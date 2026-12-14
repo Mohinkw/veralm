@@ -4,9 +4,9 @@ import { Navbar } from '@/components/navbar';
 import { BLOG_POSTS as posts } from '@/lib/blog-posts';
 
 export const metadata = {
-  title: 'Blog & Release Notes',
+  title: 'VeraLM Blog — Next-Generation Human-Powered AI & Creator Economy',
   description:
-    'Platform updates, release notes, and knowledge economy insights from the VeraLM team.',
+    'Insights on Next-Generation Human-Powered AI, zero-hallucination RAG search, clickable AI citations, and how domain experts earn 90% royalties.',
   alternates: { canonical: '/blog' },
 };
 
@@ -23,10 +23,10 @@ export default function BlogPage() {
               <span>VeraLM Blog &amp; Release Notes</span>
             </div>
             <h1 className="text-3xl sm:text-4xl font-bold tracking-tight mb-3">
-              Platform Updates &amp; Insights
+              Next-Generation Human-Powered AI Insights
             </h1>
             <p className="text-muted-foreground text-base sm:text-lg">
-              Release notes, attribution engineering, and essays on the future of human-grounded AI.
+              How verified human expertise eliminates AI hallucinations, powers cited answers, and pays creators 90% of net revenue.
             </p>
           </div>
         </section>

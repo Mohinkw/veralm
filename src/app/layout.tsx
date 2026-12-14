@@ -36,17 +36,19 @@ export const metadata: Metadata = {
     template: '%s | VeraLM',
   },
   description:
-    'Get verified AI answers grounded in expert-authored Knowledge Vault articles, complete with real citations and fair creator royalties.',
+    'VeraLM is the Next-Generation Human-Powered AI Model: get verified, human-written answers with clickable citations and zero hallucinations, while authors earn 90% of net revenue.',
   keywords: [
-    'AI model',
+    'Next-Generation Human-Powered AI',
+    'human-powered AI',
+    'human-written AI answers',
+    'AI with real citations',
+    'VeraLM',
     'VeraLM AI model',
-    'grounded AI model',
+    'zero hallucination AI',
     'verified human knowledge',
     'creator royalties',
-    'RAG AI model',
-    'creator economy',
-    'expert knowledge base',
-    'human-trained AI',
+    'get paid for writing AI',
+    'grounded RAG AI',
   ],
   authors: [{ name: 'VeraLM', url: siteUrl }],
   creator: 'VeraLM',
@@ -117,7 +119,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         '@id': `${siteUrl}/#website`,
         url: siteUrl,
         name: 'VeraLM',
-        description: 'The AI Model Powered by Real Human Answers',
+        description:
+          'Next-Generation Human-Powered AI Model grounded in verified human-written knowledge with real citations and 90% creator royalties.',
         potentialAction: {
           '@type': 'SearchAction',
           target: {

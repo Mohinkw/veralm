@@ -1,7 +1,7 @@
 import { ImageResponse } from 'next/og';
 
 export const runtime = 'edge';
-export const alt = 'VeraLM - The Frontier AI Model Powered by Real Human Knowledge';
+export const alt = 'VeraLM — Next-Generation Human-Powered AI Model';
 export const size = { width: 1200, height: 630 };
 export const contentType = 'image/png';
 
