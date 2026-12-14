@@ -85,6 +85,9 @@ interface StoredConv {
 function chatStorageKey(userId?: string): string {
   return `veralm_chats_${userId || 'guest'}`;
 }
+function activeConvStorageKey(userId?: string): string {
+  return `veralm_active_conv_${userId || 'guest'}`;
+}
 function loadConvs(userId?: string): StoredConv[] {
   if (typeof window === 'undefined') return [];
   try {
@@ -310,9 +313,30 @@ export default function AIChatPage() {
     </div>
   );
 
-  // Load local convs + sync server conversations when signed in
+  // Load local convs + sync server conversations when signed in, restoring active conversation if returning
   useEffect(() => {
-    setConvs(loadConvs(user.id));
+    const localConvs = loadConvs(user.id);
+    setConvs(localConvs);
+
+    const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    const hasNewQuery = Boolean(params?.get('q'));
+    const targetConvId =
+      !hasNewQuery && typeof window !== 'undefined'
+        ? params?.get('c') || sessionStorage.getItem(activeConvStorageKey(user.id))
+        : null;
+
+    if (targetConvId && messagesRef.current.length === 0) {
+      const localMatch = localConvs.find((c) => c.id === targetConvId);
+      if (localMatch && localMatch.messages.length > 0) {
+        setMessages(localMatch.messages);
+        setCurrentId(localMatch.id);
+      } else if (!user.id) {
+        setCurrentId((prev) => prev || crypto.randomUUID());
+      }
+    } else if (!targetConvId) {
+      setCurrentId((prev) => prev || crypto.randomUUID());
+    }
+
     if (!user.id) return;
     let cancelled = false;
     (async () => {
@@ -333,6 +357,15 @@ export default function AIChatPage() {
             saveConvs(merged, user.id);
             return merged;
           });
+          if (targetConvId && messagesRef.current.length === 0) {
+            const serverMatch = (data.conversations as StoredConv[]).find((c) => c.id === targetConvId);
+            if (serverMatch && serverMatch.messages.length > 0) {
+              setMessages(serverMatch.messages);
+              setCurrentId(serverMatch.id);
+            } else {
+              setCurrentId((prev) => prev || crypto.randomUUID());
+            }
+          }
         }
       } catch {
         // Non-fatal fallback to localStorage
@@ -343,13 +376,31 @@ export default function AIChatPage() {
     };
   }, [user.id]);
 
+  // Persist active conversation ID in sessionStorage + URL (?c=...) so back navigation resumes where user left off
   useEffect(() => {
-    setCurrentId(crypto.randomUUID());
+    if (typeof window === 'undefined' || !currentId) return;
+    if (messages.length > 0) {
+      sessionStorage.setItem(activeConvStorageKey(user.id), currentId);
+      const url = new URL(window.location.href);
+      if (url.searchParams.get('c') !== currentId && !url.searchParams.get('q')) {
+        url.searchParams.set('c', currentId);
+        window.history.replaceState(null, '', url.pathname + url.search);
+      }
+    }
+  }, [currentId, messages.length, user.id]);
 
+  useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const cat = params.get('category');
     if (cat) setActiveCategory(cat);
     const q = params.get('q');
+    const urlConv = params.get('c');
+    const savedConv = sessionStorage.getItem(activeConvStorageKey(user.id));
+
+    if (q || (!urlConv && !savedConv)) {
+      setCurrentId(crypto.randomUUID());
+    }
+
     let timer: ReturnType<typeof setTimeout> | null = null;
     if (q) {
       timer = setTimeout(() => ask(q, cat), 250);
@@ -605,6 +656,15 @@ export default function AIChatPage() {
     setMessages([]);
     setInput('');
     setCurrentId(crypto.randomUUID());
+    if (typeof window !== 'undefined') {
+      sessionStorage.removeItem(activeConvStorageKey(user.id));
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('c') || url.searchParams.has('q')) {
+        url.searchParams.delete('c');
+        url.searchParams.delete('q');
+        window.history.replaceState(null, '', url.pathname + url.search);
+      }
+    }
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
       textareaRef.current.focus();

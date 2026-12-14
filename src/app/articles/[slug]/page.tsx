@@ -11,7 +11,6 @@ import {
   Award,
   BookOpen,
   MessageSquare,
-  ArrowLeft,
   Calendar,
   Clock,
   Tag,
@@ -33,6 +32,7 @@ import { isValidUuid } from '@/lib/auth/request';
 import { cn, getSiteUrl, sanitizeHttpUrl } from '@/lib/utils';
 import { MarkdownRenderer } from '@/components/markdown-renderer';
 import { ArticleRating } from '@/components/article-rating';
+import { BackToChatLink } from '@/components/back-to-chat-link';
 
 interface Props {
   params: Promise<{ slug: string }>;
@@ -391,13 +391,7 @@ export default async function ArticlePreviewPage({ params, searchParams }: Props
         <div className="container mx-auto max-w-4xl">
           {/* Top Bar Navigation */}
           <div className="flex items-center justify-between gap-4 mb-6">
-            <Link
-              href="/"
-              className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors font-medium"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Back to VeraLM Model
-            </Link>
+            <BackToChatLink />
 
             <div className="flex items-center gap-2">
               <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
