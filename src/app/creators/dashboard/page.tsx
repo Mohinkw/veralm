@@ -130,14 +130,9 @@ export default function CreatorDashboardPage() {
           {/* Welcome Banner */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
-                  Welcome back, {displayName}
-                </h1>
-              </div>
-              <p className="text-sm text-muted-foreground mt-0.5">
-                Track your verified knowledge articles, citation royalties, and monthly payout pool share.
-              </p>
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
+                Welcome back, {displayName}
+              </h1>
             </div>
             <div className="flex items-center gap-2 flex-wrap">
               <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/10 text-emerald-600 text-xs font-semibold">
@@ -191,33 +186,33 @@ export default function CreatorDashboardPage() {
               </div>
               <div className="text-2xl font-bold">{formatCurrency(totalEarnings)}</div>
               <p className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
-                <span className="text-emerald-600 font-medium">90% revenue pool share</span>
+                <span className="text-emerald-600 font-medium">90% pool share</span>
               </p>
             </div>
 
             <div className="bg-card border border-border rounded-xl p-5 shadow-sm">
               <div className="flex items-center justify-between text-muted-foreground mb-3">
-                <span className="text-xs font-medium uppercase tracking-wider">Query Citations</span>
+                <span className="text-xs font-medium uppercase tracking-wider">Citations</span>
                 <div className="p-2 rounded-lg bg-blue-500/10 text-blue-600">
                   <TrendingUp className="h-4 w-4" />
                 </div>
               </div>
               <div className="text-2xl font-bold">{totalCitations.toLocaleString()}</div>
               <p className="text-xs text-muted-foreground mt-1">
-                Across {approvedArticles.length} active vault {approvedArticles.length === 1 ? 'article' : 'articles'}
+                {approvedArticles.length} active
               </p>
             </div>
 
             <div className="bg-card border border-border rounded-xl p-5 shadow-sm">
               <div className="flex items-center justify-between text-muted-foreground mb-3">
-                <span className="text-xs font-medium uppercase tracking-wider">Vault Articles</span>
+                <span className="text-xs font-medium uppercase tracking-wider">Articles</span>
                 <div className="p-2 rounded-lg bg-primary/10 text-primary">
                   <FileText className="h-4 w-4" />
                 </div>
               </div>
               <div className="text-2xl font-bold">{approvedArticles.length} / {articles.length}</div>
               <p className="text-xs text-muted-foreground mt-1">
-                {pendingArticles.length} currently in review
+                {pendingArticles.length} in review
               </p>
             </div>
 
@@ -229,22 +224,17 @@ export default function CreatorDashboardPage() {
                 </div>
               </div>
               <div className="text-2xl font-bold">{formatCurrency(totalEarnings)}</div>
-              <p className="text-xs text-muted-foreground mt-1">Monthly automatic payouts</p>
+              <p className="text-xs text-muted-foreground mt-1">Monthly payouts</p>
             </div>
           </div>
 
           {user.isAdmin && bounties.length > 0 && (
             <div className="bg-card border border-primary/20 rounded-2xl p-5 shadow-sm space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-base font-bold flex items-center gap-2">
-                    <Sparkles className="h-4 w-4 text-primary" />
-                    Open Knowledge Bounties
-                  </h2>
-                  <p className="text-xs text-muted-foreground">
-                    Real user questions with no verified Knowledge Vault coverage yet. Publish an authoritative answer to capture 100% of early citations.
-                  </p>
-                </div>
+                <h2 className="text-base font-bold flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-primary" />
+                  Open Bounties
+                </h2>
               </div>
               <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {bounties.slice(0, 6).map((b) => (
@@ -255,14 +245,14 @@ export default function CreatorDashboardPage() {
                     <div>
                       <div className="text-xs font-semibold text-foreground line-clamp-2">{b.topic}</div>
                       <div className="text-[11px] text-muted-foreground mt-1">
-                        {b.count} unanswered {b.count === 1 ? 'query' : 'queries'} (30d)
+                        {b.count} unanswered (30d)
                       </div>
                     </div>
                     <Link
                       href={`/creators/articles/new?topic=${encodeURIComponent(b.topic)}`}
                       className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
                     >
-                      Claim &amp; Write Answer <ArrowUpRight className="h-3.5 w-3.5" />
+                      Write Answer <ArrowUpRight className="h-3.5 w-3.5" />
                     </Link>
                   </div>
                 ))}
@@ -275,27 +265,24 @@ export default function CreatorDashboardPage() {
             {/* Left 3 cols: Real-time query citations */}
             <div className="lg:col-span-3 space-y-4">
               <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-lg font-bold">Live Query Attribution Events</h2>
-                  <p className="text-xs text-muted-foreground">Recent user prompts citing your verified articles</p>
-                </div>
+                <h2 className="text-lg font-bold">Live Citations</h2>
                 <Link href="/creators/analytics" className="text-xs text-primary font-medium hover:underline flex items-center gap-1">
-                  View full analytics <ChevronRight className="h-3.5 w-3.5" />
+                  Analytics <ChevronRight className="h-3.5 w-3.5" />
                 </Link>
               </div>
 
               {loading ? (
                 <div className="p-8 rounded-xl border border-border text-center bg-card/50 text-xs text-muted-foreground">
-                  Loading attribution events...
+                  Loading...
                 </div>
               ) : citedArticles.length === 0 ? (
-                <div className="p-8 rounded-xl border border-dashed border-border text-center bg-card/50 space-y-3">
-                  <div className="w-12 h-12 rounded-full bg-primary/10 text-primary flex items-center justify-center mx-auto">
-                    <TrendingUp className="h-6 w-6" />
+                <div className="p-8 rounded-xl border border-dashed border-border text-center bg-card/50 space-y-2">
+                  <div className="w-10 h-10 rounded-full bg-primary/10 text-primary flex items-center justify-center mx-auto">
+                    <TrendingUp className="h-5 w-5" />
                   </div>
-                  <h3 className="font-semibold text-base">No citation attribution events yet</h3>
-                  <p className="text-xs text-muted-foreground max-w-md mx-auto">
-                    Once your articles are approved in the VeraLM knowledge vault, every time user prompts match and cite your verified insights, you will see real-time attribution and royalty payouts right here.
+                  <h3 className="font-semibold text-sm">No citations yet</h3>
+                  <p className="text-xs text-muted-foreground max-w-sm mx-auto">
+                    Citations appear here once your approved articles are referenced in AI answers.
                   </p>
                 </div>
               ) : (
@@ -308,7 +295,7 @@ export default function CreatorDashboardPage() {
                             {art.title}
                           </div>
                           <div className="text-xs text-muted-foreground flex items-center gap-2">
-                            <span>Category: <strong className="text-foreground/80">{art.categories?.name || 'Knowledge'}</strong></span>
+                            <span>Category: <strong className="text-foreground/80">{art.categories?.name || 'General'}</strong></span>
                             <span>•</span>
                             <span>{art.submitted_at ? formatRelativeTime(art.submitted_at) : 'Active'}</span>
                           </div>
@@ -331,10 +318,7 @@ export default function CreatorDashboardPage() {
             {/* Right 2 cols: Quick Articles Overview */}
             <div className="lg:col-span-2 space-y-4">
               <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-lg font-bold">My Articles</h2>
-                  <p className="text-xs text-muted-foreground">Manage your vault knowledge</p>
-                </div>
+                <h2 className="text-lg font-bold">My Articles</h2>
                 <Link href="/creators/articles" className="text-xs text-primary font-medium hover:underline flex items-center gap-1">
                   All ({articles.length}) <ChevronRight className="h-3.5 w-3.5" />
                 </Link>
@@ -342,18 +326,13 @@ export default function CreatorDashboardPage() {
 
               {articles.length === 0 ? (
                 <div className="p-8 rounded-xl border border-dashed border-border text-center bg-card/50 space-y-4">
-                  <div className="w-12 h-12 rounded-full bg-emerald-500/10 text-emerald-600 flex items-center justify-center mx-auto">
-                    <FileText className="h-6 w-6" />
+                  <div className="w-10 h-10 rounded-full bg-emerald-500/10 text-emerald-600 flex items-center justify-center mx-auto">
+                    <FileText className="h-5 w-5" />
                   </div>
-                  <div>
-                    <h3 className="font-semibold text-base">You haven&apos;t submitted any articles yet</h3>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      Share your verified expertise in technology, science, finance, or business to earn continuous royalties.
-                    </p>
-                  </div>
+                  <h3 className="font-semibold text-sm">No articles submitted yet</h3>
                   <Link href="/creators/articles/new" className={buttonVariants({ size: 'sm', className: 'w-full gap-2' })}>
                     <Plus className="h-4 w-4" />
-                    Submit Your First Article
+                    Submit Article
                   </Link>
                 </div>
               ) : (
@@ -368,7 +347,7 @@ export default function CreatorDashboardPage() {
                         <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
                           art.status === 'approved' ? 'bg-emerald-500/10 text-emerald-600' : 'bg-blue-500/10 text-blue-600'
                         }`}>
-                          {art.status === 'approved' ? 'Vault Active' : art.status.replace(/_/g, ' ')}
+                          {art.status === 'approved' ? 'Active' : art.status.replace(/_/g, ' ')}
                         </span>
                         {art.composite_quality_score && (
                           <span className="text-xs font-semibold text-foreground">
