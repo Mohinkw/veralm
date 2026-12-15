@@ -529,10 +529,14 @@ export async function POST(request: NextRequest) {
                   .where(eq(users.id, topupTx.userId))
                   .limit(1);
 
+                const currentBalance = existingUser?.balance ?? 0;
+                const actualDeducted = Math.min(currentBalance, deltaCents);
+                const deficitCents = Math.max(0, deltaCents - actualDeducted);
+
                 const [updatedUser] = await tx
                   .update(users)
                   .set({
-                    apiCreditBalanceCents: sql`GREATEST(0, ${users.apiCreditBalanceCents} - ${deltaCents})`,
+                    apiCreditBalanceCents: sql`GREATEST(0, ${users.apiCreditBalanceCents} - ${actualDeducted})`,
                     updatedAt: new Date(),
                   })
                   .where(eq(users.id, topupTx.userId))
@@ -541,10 +545,10 @@ export async function POST(request: NextRequest) {
                 if (updatedUser) {
                   await tx.insert(apiCreditTransactions).values({
                     userId: topupTx.userId,
-                    amountCents: -deltaCents,
+                    amountCents: -actualDeducted,
                     balanceAfterCents: updatedUser.balance,
                     txType: event.type === 'charge.dispute.created' ? 'dispute' : 'refund',
-                    description: `Stripe ${event.type} wallet reversal (${providerRefundId})`,
+                    description: `Stripe ${event.type} wallet reversal (${providerRefundId}, requested ${deltaCents}c${deficitCents > 0 ? `, deficit=${deficitCents}c` : ''})`,
                     paymentIntentId,
                     provider: 'stripe',
                     providerRefundId,
@@ -552,7 +556,7 @@ export async function POST(request: NextRequest) {
                   });
 
                   // Suspend keys if chargeback/refund exceeded remaining balance (unrecovered deficit)
-                  if ((existingUser?.balance ?? 0) < deltaCents) {
+                  if (deficitCents > 0) {
                     await tx
                       .update(apiKeys)
                       .set({ isActive: false, disabledReason: 'chargeback_deficit' })

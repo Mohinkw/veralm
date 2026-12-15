@@ -74,7 +74,13 @@ function LoginFormContent() {
       setError(signInErr.message || 'Unable to sign in. Check your credentials.');
       return;
     }
-    router.push('/');
+    document.cookie = 'veralm_has_session=1; Path=/; Max-Age=2592000; SameSite=Lax';
+    const rawRedirect = searchParams.get('redirect');
+    const safeRedirect =
+      rawRedirect && rawRedirect.startsWith('/') && !rawRedirect.startsWith('//')
+        ? rawRedirect
+        : '/';
+    router.push(safeRedirect);
   };
 
   return (

@@ -208,24 +208,14 @@ export async function POST(request: NextRequest) {
         safeHistory = sanitizedHistory;
       } else {
         try {
-          const [savedMsgs, savedQueries] = await Promise.all([
-            pgDb
-              .select({ content: conversationMessages.content })
-              .from(conversationMessages)
-              .where(eq(conversationMessages.userId, userId))
-              .orderBy(desc(conversationMessages.createdAt))
-              .limit(50),
-            pgDb
-              .select({ responseText: searchQueries.responseText })
-              .from(searchQueries)
-              .where(eq(searchQueries.userId, userId))
-              .orderBy(desc(searchQueries.createdAt))
-              .limit(50),
-          ]);
+          const savedQueries = await pgDb
+            .select({ responseText: searchQueries.responseText })
+            .from(searchQueries)
+            .where(eq(searchQueries.userId, userId))
+            .orderBy(desc(searchQueries.createdAt))
+            .limit(50);
+
           const verifiedAssistantOutputs = new Set<string>();
-          for (const row of savedMsgs) {
-            if (row.content) verifiedAssistantOutputs.add(row.content.trim().slice(0, 2000));
-          }
           for (const row of savedQueries) {
             if (row.responseText) verifiedAssistantOutputs.add(row.responseText.trim().slice(0, 2000));
           }
@@ -315,17 +305,37 @@ export async function POST(request: NextRequest) {
 
     // 2. Streaming SSE path
     if (wantStream) {
+      let closed = false;
       const streamBody = new ReadableStream({
+        cancel() {
+          closed = true;
+        },
         async start(controller) {
+          const safeEnqueue = (event: string, data: unknown) => {
+            if (closed) return;
+            try {
+              controller.enqueue(encodeSseEvent(event, data));
+            } catch {
+              closed = true;
+            }
+          };
+          const safeClose = () => {
+            if (closed) return;
+            closed = true;
+            try {
+              controller.close();
+            } catch {
+              // already closed
+            }
+          };
+
           try {
-            controller.enqueue(
-              encodeSseEvent('status', {
-                step: 'searching',
-                label: deepMode
-                  ? 'Synthesizing deeply across the verified Human Brain...'
-                  : 'Consulting verified Human Brain...',
-              })
-            );
+            safeEnqueue('status', {
+              step: 'searching',
+              label: deepMode
+                ? 'Synthesizing deeply across the verified Human Brain...'
+                : 'Consulting verified Human Brain...',
+            });
 
             const isMeta = isConversationalOrMetaQuery(cleanQuery);
             const searchQuery = isMeta
@@ -341,15 +351,13 @@ export async function POST(request: NextRequest) {
                 deepMode,
               });
 
-            controller.enqueue(
-              encodeSseEvent('status', {
-                step: 'synthesizing',
-                label:
-                  vaultResults.length > 0
-                    ? `Synthesizing answer from ${vaultResults.length} verified source${vaultResults.length === 1 ? '' : 's'}...`
-                    : 'Generating response...',
-              })
-            );
+            safeEnqueue('status', {
+              step: 'synthesizing',
+              label:
+                vaultResults.length > 0
+                  ? `Synthesizing answer from ${vaultResults.length} verified source${vaultResults.length === 1 ? '' : 's'}...`
+                  : 'Generating response...',
+            });
 
             let finalAnswer = '';
             let finalModel: string | undefined;
@@ -362,8 +370,9 @@ export async function POST(request: NextRequest) {
               deepMode,
               signal: request.signal,
             })) {
+              if (closed || request.signal.aborted) break;
               if (chunk.type === 'delta') {
-                controller.enqueue(encodeSseEvent('delta', { text: chunk.text }));
+                safeEnqueue('delta', { text: chunk.text });
               } else {
                 finalAnswer = chunk.answer;
                 finalModel = chunk.modelUsed;
@@ -379,13 +388,11 @@ export async function POST(request: NextRequest) {
             const citations = citedRows.map((r, i) => mapCitation(r, i, effectiveSessionId));
             const articlesUsed = citedRows.map((r) => mapArticle(r, effectiveSessionId));
 
-            controller.enqueue(
-              encodeSseEvent('sources', {
-                citations,
-                articles_used: articlesUsed,
-                vault_source: citedRows.length > 0 ? vaultSource : 'none',
-              })
-            );
+            safeEnqueue('sources', {
+              citations,
+              articles_used: articlesUsed,
+              vault_source: citedRows.length > 0 ? vaultSource : 'none',
+            });
 
             const latencyMs = Date.now() - startTime;
             const queryId = streamTruncated
@@ -413,27 +420,25 @@ export async function POST(request: NextRequest) {
             }
 
             const feedbackToken = queryId ? createFeedbackToken(queryId, effectiveSessionId) : undefined;
-            controller.enqueue(
-              encodeSseEvent('done', {
-                query_id: queryId,
-                feedback_token: feedbackToken,
-                answer: finalAnswer,
-                citations,
-                articles_used: articlesUsed,
-                latency_ms: latencyMs,
-                was_cached: false,
-                vault_source: citedRows.length > 0 ? vaultSource : 'none',
-              })
-            );
+            safeEnqueue('done', {
+              query_id: queryId,
+              feedback_token: feedbackToken,
+              answer: finalAnswer,
+              citations,
+              articles_used: articlesUsed,
+              latency_ms: latencyMs,
+              was_cached: false,
+              vault_source: citedRows.length > 0 ? vaultSource : 'none',
+            });
           } catch (err) {
-            console.error('[Search SSE] Stream failed:', err);
-            controller.enqueue(
-              encodeSseEvent('error', {
+            if (!closed && !request.signal.aborted) {
+              console.error('[Search SSE] Stream failed:', err);
+              safeEnqueue('error', {
                 error: 'Streaming response interrupted. Please try again.',
-              })
-            );
+              });
+            }
           } finally {
-            controller.close();
+            safeClose();
           }
         },
       });

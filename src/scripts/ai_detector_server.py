@@ -42,7 +42,7 @@ def score_text(text: str):
     sep_id = tokenizer.token_to_id("</s>") or 2
 
     for w in windows:
-        enc = tokenizer.encode(w)
+        enc = tokenizer.encode(w, add_special_tokens=False)
         ids = [cls_id] + enc.ids[:510] + [sep_id]
         mask = [1] * len(ids)
         feed = {
@@ -88,7 +88,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            raw = self.rfile.read(min(length, 256_000))
+            if length <= 0:
+                self._send(400, {"error": "invalid content-length"})
+                return
+            if length > 256_000:
+                self._send(413, {"error": "payload too large"})
+                return
+            raw = self.rfile.read(length)
             data = json.loads(raw.decode("utf-8"))
             res = score_text(data.get("text", ""))
             self._send(200, res)

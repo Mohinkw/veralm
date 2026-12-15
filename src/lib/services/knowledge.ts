@@ -111,7 +111,7 @@ function buildOrTsQueryText(query: string): string {
   const tokens = query
     .normalize('NFKC')
     .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
+    .split(/[^\p{L}\p{M}\p{N}]+/u)
     .filter((t) => t.length >= 3)
     .slice(0, 10);
   return tokens.join(' OR ');
@@ -120,7 +120,7 @@ function buildOrTsQueryText(query: string): string {
 function pickIlikeToken(query: string): string | null {
   const words = query
     .normalize('NFKC')
-    .split(/[^\p{L}\p{N}-]+/u)
+    .split(/[^\p{L}\p{M}\p{N}-]+/u)
     .map((w) => w.trim())
     .filter(Boolean);
 

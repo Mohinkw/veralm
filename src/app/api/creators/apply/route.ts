@@ -5,7 +5,7 @@ import { db } from '@/db/client';
 import { creatorApplications } from '@/db/schema';
 import { createServerClient } from '@/lib/supabase';
 import { parseJsonObject } from '@/lib/auth/request';
-import { extractClientIp, isRateLimited } from '@/lib/rate-limit';
+import { extractClientIp, isRateLimited, toValidInet } from '@/lib/rate-limit';
 import { generateSlug, getSiteUrl, sanitizeHttpUrl } from '@/lib/utils';
 import {
   CREATOR_LICENSING_AGREEMENT_VERSION,
@@ -67,7 +67,7 @@ export async function POST(request: NextRequest) {
         ? Number.parseInt(String(yearsExperience), 10)
         : null;
     const categories = Array.from(new Set([primaryCategory, ...secondaryCategories])).slice(0, 8);
-    const cleanIp = ip === 'unknown-ip' ? null : ip;
+    const cleanIp = toValidInet(ip);
     const userAgent = (request.headers.get('user-agent') || 'unknown').slice(0, 500);
 
     const resendKey = process.env.RESEND_API_KEY?.trim();
@@ -161,10 +161,11 @@ export async function GET(request: NextRequest) {
   const now = new Date();
   const siteUrl = getSiteUrl();
 
+  let claimedAppId: string | null = null;
   try {
     const [app] = await db
-      .select()
-      .from(creatorApplications)
+      .update(creatorApplications)
+      .set({ status: 'processing' })
       .where(
         and(
           eq(creatorApplications.tokenHash, tokenHash),
@@ -172,22 +173,36 @@ export async function GET(request: NextRequest) {
           gt(creatorApplications.expiresAt, now)
         )
       )
-      .limit(1);
+      .returning();
 
     if (!app) {
       return NextResponse.json({ error: 'Verification link is invalid or has expired.' }, { status: 404 });
     }
+    claimedAppId = app.id;
 
     const supabase = createServerClient();
     const { data: existingUser } = await supabase
       .from('users')
-      .select('id')
+      .select('id, is_active')
       .eq('email', app.email)
       .maybeSingle();
 
     if (existingUser) {
+      if (existingUser.is_active === false) {
+        await db
+          .update(creatorApplications)
+          .set({ status: 'pending_verification' })
+          .where(eq(creatorApplications.id, app.id));
+        return NextResponse.json({ error: 'Account is suspended.' }, { status: 403 });
+      }
+
+      const { data: currentProfile } = await supabase
+        .from('creator_profiles')
+        .select('slug')
+        .eq('user_id', existingUser.id)
+        .maybeSingle();
       const slugBase = generateSlug(app.fullName) || 'creator';
-      const slug = `${slugBase}-${existingUser.id.slice(0, 8)}`;
+      const slug = currentProfile?.slug || `${slugBase}-${existingUser.id.slice(0, 8)}`;
 
       const { data: existingProfile, error: profileErr } = await supabase
         .from('creator_profiles')

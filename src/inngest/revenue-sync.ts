@@ -46,6 +46,7 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
           status: platformRevenue.status,
           subscriptionRevenue: platformRevenue.subscriptionRevenue,
           enterpriseRevenue: platformRevenue.enterpriseRevenue,
+          adRevenue: platformRevenue.adRevenue,
           infrastructureCost: platformRevenue.infrastructureCost,
           aiInferenceCost: platformRevenue.aiInferenceCost,
           paymentProcessingCost: platformRevenue.paymentProcessingCost,
@@ -80,10 +81,11 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
     });
 
     const subscriptionRevenueUsd = Math.max(0, Number(existingPeriod?.subscriptionRevenue ?? 0) || 0);
+    const existingAdRevenueUsd = Math.max(0, Number(existingPeriod?.adRevenue ?? 0) || 0);
     const existingApiUsd = Math.max(0, Number(existingPeriod?.enterpriseRevenue ?? 0) || 0);
     const apiRevenueUsd = existingApiUsd > 0 ? existingApiUsd : periodTopupUsd;
 
-    if (ga4Rows.length === 0 && subscriptionRevenueUsd <= 0 && apiRevenueUsd <= 0) {
+    if (ga4Rows.length === 0 && existingAdRevenueUsd <= 0 && subscriptionRevenueUsd <= 0 && apiRevenueUsd <= 0) {
       return { status: 'skipped', revenuePeriod, reason: 'No ad, subscription, or API revenue for period' };
     }
 
@@ -177,10 +179,11 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
         }
 
         const result = calculateRevenueDistribution(inputs, monthlyServerCost, undefined, {
-          subscriptionRevenueUsd,
+          subscriptionRevenueUsd: subscriptionRevenueUsd + (ga4Rows.length === 0 ? existingAdRevenueUsd : 0),
           apiRevenueUsd,
         });
-        const combinedGrossRevenue = result.totalGrossAdRevenue + result.totalSubscriptionApiRevenue;
+        const effectiveAdRevenueUsd = ga4Rows.length > 0 ? result.totalGrossAdRevenue : existingAdRevenueUsd;
+        const combinedGrossRevenue = effectiveAdRevenueUsd + subscriptionRevenueUsd + apiRevenueUsd;
 
         const now = new Date();
         const [revRow] = await tx
@@ -189,30 +192,45 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
             revenuePeriod,
             subscriptionRevenue: subscriptionRevenueUsd.toFixed(4),
             enterpriseRevenue: apiRevenueUsd.toFixed(4),
-            adRevenue: result.totalGrossAdRevenue.toFixed(4),
+            adRevenue: effectiveAdRevenueUsd.toFixed(4),
             grossRevenue: combinedGrossRevenue.toFixed(4),
             infrastructureCost: infraCost.toFixed(4),
             creatorPool: result.totalCreatorPool.toFixed(4),
             creatorPoolPct: result.creatorPoolPct.toFixed(2),
-            status: 'calculating',
+            status: 'closed',
           })
           .onConflictDoUpdate({
             target: platformRevenue.revenuePeriod,
             where: sql`${platformRevenue.status} NOT IN ('closed', 'audited')`,
             set: {
               enterpriseRevenue: apiRevenueUsd.toFixed(4),
-              adRevenue: result.totalGrossAdRevenue.toFixed(4),
+              adRevenue: effectiveAdRevenueUsd.toFixed(4),
               grossRevenue: combinedGrossRevenue.toFixed(4),
               infrastructureCost: infraCost.toFixed(4),
               creatorPool: result.totalCreatorPool.toFixed(4),
               creatorPoolPct: result.creatorPoolPct.toFixed(2),
-              status: 'calculating',
+              status: 'closed',
               updatedAt: now,
             },
           })
           .returning({ id: platformRevenue.id });
 
         if (!revRow) {
+          return { skipped: true as const, revenuePeriod };
+        }
+
+        const [settledRow] = await tx
+          .select({ id: creatorEarnings.id })
+          .from(creatorEarnings)
+          .where(
+            and(
+              eq(creatorEarnings.revenuePeriod, revenuePeriod),
+              sql`${creatorEarnings.status} IN ('paid', 'pending_payout')`
+            )
+          )
+          .limit(1);
+
+        if (settledRow) {
           return { skipped: true as const, revenuePeriod };
         }
 

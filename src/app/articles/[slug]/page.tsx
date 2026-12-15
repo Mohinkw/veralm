@@ -579,11 +579,13 @@ export default async function ArticlePreviewPage({ params, searchParams }: Props
 
                 {/* Referenced Sources (compact small-font attribution) */}
                 {(() => {
-                  const rawRefs: unknown[] = Array.isArray((article as any)?.references_json)
+                  const refsArr: unknown[] = Array.isArray((article as any)?.references_json)
                     ? (article as any).references_json
-                    : Array.isArray((article as any)?.source_links)
-                      ? (article as any).source_links
-                      : [];
+                    : [];
+                  const linksArr: unknown[] = Array.isArray((article as any)?.source_links)
+                    ? (article as any).source_links
+                    : [];
+                  const rawRefs: unknown[] = refsArr.length > 0 ? refsArr : linksArr;
                   const validRefs = rawRefs
                     .map((item) => {
                       if (typeof item === 'string') {

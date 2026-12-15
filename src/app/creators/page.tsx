@@ -48,6 +48,7 @@ export default function CreatorLandingPage() {
       }
 
       if (data?.session) {
+        document.cookie = 'veralm_has_session=1; Path=/; Max-Age=2592000; SameSite=Lax';
         router.push('/creators/dashboard');
       } else {
         setSuccessMessage('Account created! Check your email to confirm, then sign in to access your Creator Dashboard.');

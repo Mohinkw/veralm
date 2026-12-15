@@ -180,7 +180,18 @@ export default function AIChatPage() {
   }, []);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [helpMenuOpen, setHelpMenuOpen] = useState(false);
-  const [sessionId] = useState(() => crypto.randomUUID());
+  const [sessionId] = useState(() => {
+    if (typeof window === 'undefined') return crypto.randomUUID();
+    const existing = sessionStorage.getItem('veralm_session_id');
+    if (existing) return existing;
+    const created = crypto.randomUUID();
+    sessionStorage.setItem('veralm_session_id', created);
+    return created;
+  });
+  const currentIdRef = useRef(currentId);
+  useEffect(() => {
+    currentIdRef.current = currentId;
+  }, [currentId]);
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -465,9 +476,14 @@ export default function AIChatPage() {
       setStreamStatus(deepMode ? 'Synthesizing from the Human Brain...' : 'Consulting verified Human Brain...');
 
       let finalText = '';
+      let accessToken: string | undefined;
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const activeConvId = currentIdRef.current || crypto.randomUUID();
+      if (!currentIdRef.current) {
+        currentIdRef.current = activeConvId;
+        setCurrentId(activeConvId);
+      }
       try {
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-        let accessToken: string | undefined;
         if (typeof window !== 'undefined') {
           try {
             const { supabase } = await import('@/lib/supabase');
@@ -572,11 +588,11 @@ export default function AIChatPage() {
         }
 
         // Sync completed conversation to PostgreSQL when signed in
-        if (accessToken && finalText && currentId) {
+        if (accessToken && finalText && activeConvId) {
           const nextMsgs = [
-            ...priorHistory.map((h, i) => ({ id: `h-${i}`, role: h.role, content: h.content })),
-            { id: userId, role: 'user', content: queryText },
-            { id: asstId, role: 'assistant', content: finalText, response: finalPayload },
+            ...messagesRef.current.filter((m) => m.content && !m.error),
+            { id: userId, role: 'user' as const, content: queryText },
+            { id: asstId, role: 'assistant' as const, content: finalText, response: finalPayload },
           ];
           fetch('/api/conversations', {
             method: 'POST',
@@ -585,7 +601,7 @@ export default function AIChatPage() {
               Authorization: `Bearer ${accessToken}`,
             },
             body: JSON.stringify({
-              id: currentId,
+              id: activeConvId,
               title: (messagesRef.current[0]?.content || queryText).slice(0, 60),
               categorySlug: cat || null,
               messages: nextMsgs,
@@ -600,7 +616,7 @@ export default function AIChatPage() {
             const cat = categoryOverride !== undefined ? categoryOverride : activeCategory;
             const fallbackRes = await fetch('/api/chat', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers,
               body: JSON.stringify({
                 query: queryText.trim(),
                 session_id: sessionId,
@@ -619,6 +635,26 @@ export default function AIChatPage() {
                     : m
                 )
               );
+              if (accessToken && activeConvId) {
+                const nextMsgs = [
+                  ...messagesRef.current.filter((m) => m.content && !m.error),
+                  { id: userId, role: 'user' as const, content: queryText },
+                  { id: asstId, role: 'assistant' as const, content: fallbackData.answer, response: fallbackData },
+                ];
+                fetch('/api/conversations', {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${accessToken}`,
+                  },
+                  body: JSON.stringify({
+                    id: activeConvId,
+                    title: (messagesRef.current[0]?.content || queryText).slice(0, 60),
+                    categorySlug: cat || null,
+                    messages: nextMsgs,
+                  }),
+                }).catch(() => null);
+              }
               return;
             }
           } catch {

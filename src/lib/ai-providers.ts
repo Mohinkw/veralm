@@ -95,14 +95,23 @@ function toGeminiHistory(history: ChatTurn[] = []) {
     .filter((t) => (t.role === "user" || t.role === "assistant") && t.content.trim().length > 0)
     .slice(-8);
 
-  // Gemini startChat history must begin with a 'user' turn
-  const firstUserIdx = cleaned.findIndex((t) => t.role === "user");
-  const sliced = firstUserIdx >= 0 ? cleaned.slice(firstUserIdx) : [];
+  const normalized: Array<{ role: "user" | "model"; parts: Array<{ text: string }> }> = [];
+  for (const turn of cleaned) {
+    const role = turn.role === "assistant" ? ("model" as const) : ("user" as const);
+    if (normalized.length === 0 && role !== "user") continue;
+    const prev = normalized[normalized.length - 1];
+    if (prev && prev.role === role) {
+      prev.parts[0].text = `${prev.parts[0].text}\n\n${turn.content}`.slice(0, 2000);
+    } else {
+      normalized.push({ role, parts: [{ text: turn.content.slice(0, 2000) }] });
+    }
+  }
 
-  return sliced.map((t) => ({
-    role: t.role === "assistant" ? ("model" as const) : ("user" as const),
-    parts: [{ text: t.content.slice(0, 2000) }],
-  }));
+  // startChat({ history }).sendMessage(userPrompt) requires history to end on a 'model' turn
+  if (normalized.length > 0 && normalized[normalized.length - 1].role === "user") {
+    normalized.pop();
+  }
+  return normalized;
 }
 
 function escapeXmlTags(text: string, tag: string): string {
@@ -191,13 +200,13 @@ export async function generateChatAnswer(
     const totalKeys = geminiKeys.length;
     let attempts = 0;
 
-    for (let offset = 0; offset < totalKeys && attempts < 6; offset++) {
-      const keyIndex = (currentKeyCursor + offset) % totalKeys;
-      const currentKey = geminiKeys[keyIndex];
-      const genAI = new GoogleGenerativeAI(currentKey);
-
-      for (const modelName of GEMINI_CANDIDATES) {
-        if (attempts >= 6 || options?.signal?.aborted) break;
+    for (const modelName of GEMINI_CANDIDATES) {
+      if (attempts >= 6 || options?.signal?.aborted) break;
+      for (let offset = 0; offset < totalKeys && attempts < 6; offset++) {
+        if (options?.signal?.aborted) break;
+        const keyIndex = (currentKeyCursor + offset) % totalKeys;
+        const currentKey = geminiKeys[keyIndex];
+        const genAI = new GoogleGenerativeAI(currentKey);
         attempts++;
         try {
           const model = genAI.getGenerativeModel({
@@ -303,13 +312,13 @@ export async function* generateChatAnswerStream(
     const totalKeys = geminiKeys.length;
     let attempts = 0;
 
-    for (let offset = 0; offset < totalKeys && attempts < 6; offset++) {
-      const keyIndex = (currentKeyCursor + offset) % totalKeys;
-      const currentKey = geminiKeys[keyIndex];
-      const genAI = new GoogleGenerativeAI(currentKey);
-
-      for (const modelName of GEMINI_CANDIDATES) {
-        if (attempts >= 6 || options?.signal?.aborted) break;
+    for (const modelName of GEMINI_CANDIDATES) {
+      if (attempts >= 6 || options?.signal?.aborted) break;
+      for (let offset = 0; offset < totalKeys && attempts < 6; offset++) {
+        if (options?.signal?.aborted) break;
+        const keyIndex = (currentKeyCursor + offset) % totalKeys;
+        const currentKey = geminiKeys[keyIndex];
+        const genAI = new GoogleGenerativeAI(currentKey);
         attempts++;
         let emittedAny = false;
         let fullText = "";

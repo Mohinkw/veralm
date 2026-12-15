@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { and, eq, gte, lt, or, sql } from 'drizzle-orm';
 import { db } from '@/db/client';
 import { apiCreditTransactions, apiKeys, users } from '@/db/schema';
-import { extractClientIp } from '@/lib/rate-limit';
+import { extractClientIp, toValidInet } from '@/lib/rate-limit';
 
 export type ApiScope = 'ground:read' | 'chat:write' | 'mcp:read';
 
@@ -101,6 +101,7 @@ export async function authenticateAndMeterApiKey(
       .from(apiKeys)
       .innerJoin(users, eq(apiKeys.userId, users.id))
       .where(eq(apiKeys.keyHash, keyHash))
+      .for('update', { of: apiKeys })
       .limit(1);
 
     if (!row) {
@@ -112,7 +113,7 @@ export async function authenticateAndMeterApiKey(
       return { error: NextResponse.json({ error: 'Account is suspended.' }, { status: 403 }) };
     }
 
-    const activityDates = [user.lastSignIn, key.lastUsedAt, key.createdAt].filter(
+    const activityDates = [user.lastSignIn, key.createdAt].filter(
       (d): d is Date => d instanceof Date && !Number.isNaN(d.getTime())
     );
     const lastActivityAt =
@@ -204,7 +205,7 @@ export async function authenticateAndMeterApiKey(
           requestsUsed: sql`(${effectiveMonthlyExpr}) + 1`,
           quotaResetAt: sql`CASE WHEN ${apiKeys.quotaResetAt} <= ${now} THEN ${nextMonthStart} ELSE ${apiKeys.quotaResetAt} END`,
           lastUsedAt: now,
-          lastUsedIp: clientIp !== 'unknown-ip' ? clientIp : null,
+          lastUsedIp: toValidInet(clientIp),
         })
         .where(and(...planWhere))
         .returning({
@@ -253,7 +254,7 @@ export async function authenticateAndMeterApiKey(
         requestsUsed: sql`(${effectiveMonthlyExpr}) + 1`,
         quotaResetAt: sql`CASE WHEN ${apiKeys.quotaResetAt} <= ${now} THEN ${nextMonthStart} ELSE ${apiKeys.quotaResetAt} END`,
         lastUsedAt: now,
-        lastUsedIp: clientIp !== 'unknown-ip' ? clientIp : null,
+        lastUsedIp: toValidInet(clientIp),
       })
       .where(
         and(

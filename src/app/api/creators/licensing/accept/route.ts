@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { parseJsonObject, requireUser } from '@/lib/auth/request';
-import { extractClientIp } from '@/lib/rate-limit';
+import { extractClientIp, isRateLimited, toValidInet } from '@/lib/rate-limit';
 import { generateSlug } from '@/lib/utils';
 import {
   CREATOR_LICENSING_AGREEMENT_TEXT,
@@ -28,6 +28,7 @@ export async function GET(request: NextRequest) {
         .eq('is_current', true)
         .is('revoked_at', null)
         .eq('agreement_version', CREATOR_LICENSING_AGREEMENT_VERSION)
+        .eq('agreement_text_hash', getCanonicalAgreementSha256())
         .maybeSingle();
       accepted = Boolean(agreement?.id);
     }
@@ -63,7 +64,7 @@ export async function POST(request: NextRequest) {
   try {
     const now = new Date().toISOString();
     const ip = extractClientIp(request);
-    const cleanIp = ip === 'unknown-ip' ? null : ip;
+    const cleanIp = toValidInet(ip);
     const userAgent = (request.headers.get('user-agent') || 'unknown').slice(0, 500);
 
     await auth.db.from('users').upsert(

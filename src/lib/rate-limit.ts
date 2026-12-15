@@ -1,3 +1,4 @@
+import net from 'net';
 import { NextRequest } from 'next/server';
 
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
@@ -5,6 +6,10 @@ const MAX_REQUESTS_PER_WINDOW = 30;
 const MAX_IN_MEMORY_KEYS = 5000;
 
 const requestLog = new Map<string, number[]>();
+
+export function toValidInet(ip: string): string | null {
+  return net.isIP(ip) ? ip : null;
+}
 
 /**
  * Extracts best-effort client IP from trusted proxy headers.

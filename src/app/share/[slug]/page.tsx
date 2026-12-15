@@ -2,9 +2,9 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import { BookOpen, ExternalLink, ShieldCheck, Sparkles } from 'lucide-react';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNull, or, gt, sql } from 'drizzle-orm';
 import { db, executeRawSQL } from '@/db/client';
-import { articles as articlesTable } from '@/db/schema';
+import { articles as articlesTable, creatorProfiles } from '@/db/schema';
 import { createCitationToken } from '@/lib/citation-token';
 import { Navbar } from '@/components/navbar';
 import { MarkdownRenderer } from '@/components/markdown-renderer';
@@ -18,20 +18,23 @@ interface Props {
   params: Promise<{ slug: string }>;
 }
 
-async function getSharedAnswer(slug: string) {
-  const res = await executeRawSQL(
-    `UPDATE shared_answers
-     SET views_count = views_count + 1
-     WHERE slug = $1
-     RETURNING slug, query_text, answer_text, citations_json, articles_json, views_count, created_at`,
-    [slug]
-  ).catch(() => null);
+async function getSharedAnswer(slug: string, incrementView = false) {
+  const query = incrementView
+    ? `UPDATE shared_answers
+       SET views_count = views_count + 1
+       WHERE slug = $1
+       RETURNING slug, query_text, answer_text, citations_json, articles_json, views_count, created_at`
+    : `SELECT slug, query_text, answer_text, citations_json, articles_json, views_count, created_at
+       FROM shared_answers
+       WHERE slug = $1
+       LIMIT 1`;
+  const res = await executeRawSQL(query, [slug]).catch(() => null);
   return res?.rows?.[0] || null;
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
-  const row = await getSharedAnswer(slug);
+  const row = await getSharedAnswer(slug, false);
   if (!row) {
     return { title: 'Shared Answer Not Found' };
   }
@@ -43,7 +46,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function SharedAnswerPage({ params }: Props) {
   const { slug } = await params;
-  const row = await getSharedAnswer(slug);
+  const row = await getSharedAnswer(slug, true);
   if (!row) {
     notFound();
   }
@@ -58,34 +61,53 @@ export default async function SharedAnswerPage({ params }: Props) {
     ])
   );
 
-  // Only mint citation tokens for articles that are still currently approved & active
+  // Only mint citation tokens for articles that are still currently approved, active, and not withdrawn/expired
   const activeArticleRows =
     referencedIds.length > 0
       ? await db
           .select({ id: articlesTable.id, slug: articlesTable.slug })
           .from(articlesTable)
+          .leftJoin(creatorProfiles, eq(articlesTable.creatorId, creatorProfiles.id))
           .where(
             and(
               inArray(articlesTable.id, referencedIds),
               eq(articlesTable.status, 'approved'),
-              eq(articlesTable.licensingStatus, 'active')
+              eq(articlesTable.licensingStatus, 'active'),
+              or(isNull(articlesTable.withdrawalEffectiveAt), gt(articlesTable.withdrawalEffectiveAt, sql`NOW()`)),
+              or(isNull(articlesTable.expiresAt), gt(articlesTable.expiresAt, sql`NOW()`)),
+              or(isNull(creatorProfiles.isActive), eq(creatorProfiles.isActive, true))
             )
           )
       : [];
   const activeMap = new Map(activeArticleRows.map((a) => [a.id, a.slug]));
 
+  const oldToNewIndex = new Map<number, number>();
   const citations = rawCitations
     .filter((c) => activeMap.has(c.article_id))
     .map((c, idx) => {
+      const oldIdx = Number(c.index || idx + 1);
+      const newIdx = idx + 1;
+      oldToNewIndex.set(oldIdx, newIdx);
       const artSlug = activeMap.get(c.article_id) || c.slug || c.article_id;
       const tok = createCitationToken(artSlug, slug);
       const anchor = typeof c.chunk_index === 'number' ? `#passage-${c.chunk_index}` : '';
       return {
         ...c,
-        index: c.index || idx + 1,
+        index: newIdx,
         url: `/articles/${artSlug}?token=${tok}${anchor}`,
       };
     });
+
+  const renderedAnswerText =
+    oldToNewIndex.size === rawCitations.length
+      ? String(row.answer_text)
+      : String(row.answer_text)
+          .replace(/\[(\d{1,2})\]/g, (_m, n) => {
+            const mapped = oldToNewIndex.get(Number(n));
+            return mapped ? `[${mapped}]` : '';
+          })
+          .replace(/ +([.,;:!?])/g, '$1')
+          .replace(/[ \t]{2,}/g, ' ');
 
   const articles = rawArticles
     .filter((a) => activeMap.has(a.article_id))
@@ -121,7 +143,7 @@ export default async function SharedAnswerPage({ params }: Props) {
                 This shared answer is no longer available because the cited Human Brain source(s) were withdrawn by their creator.
               </p>
             ) : (
-              <MarkdownRenderer content={row.answer_text} citations={citations} />
+              <MarkdownRenderer content={renderedAnswerText} citations={citations} />
             )}
           </div>
 

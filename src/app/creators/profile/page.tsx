@@ -314,14 +314,14 @@ export default function CreatorProfilePage() {
               </div>
             </div>
 
-            {/* Payment Methods Manager */}
-            <CreatorPayoutMethods />
-
             <Button type="submit" disabled={isSaving || !user.isLoggedIn} className="gap-2">
               <Save className="h-4 w-4" />
               {isSaving ? 'Saving...' : 'Save Profile Changes'}
             </Button>
           </form>
+
+          {/* Payment Methods Manager (outside profile <form> to avoid nested <form> submission) */}
+          <CreatorPayoutMethods />
         </div>
       </main>
     </div>

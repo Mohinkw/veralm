@@ -214,12 +214,13 @@ export async function POST(request: NextRequest) {
         .select({
           txType: apiCreditTransactions.txType,
           providerRefundId: apiCreditTransactions.providerRefundId,
+          description: apiCreditTransactions.description,
         })
         .from(apiCreditTransactions)
         .where(
           and(
             eq(apiCreditTransactions.userId, auth.user.id),
-            sql`${apiCreditTransactions.txType} IN ('dispute', 'adjustment')`
+            sql`${apiCreditTransactions.txType} IN ('dispute', 'refund', 'adjustment')`
           )
         );
       const wonIds = new Set(
@@ -229,9 +230,10 @@ export async function POST(request: NextRequest) {
       );
       const hasOpenDispute = disputeRows.some(
         (r) =>
-          r.txType === 'dispute' &&
-          (!r.providerRefundId?.startsWith('dp:') ||
-            !wonIds.has(r.providerRefundId.slice('dp:'.length)))
+          (r.txType === 'dispute' &&
+            (!r.providerRefundId?.startsWith('dp:') ||
+              !wonIds.has(r.providerRefundId.slice('dp:'.length)))) ||
+          (r.txType === 'refund' && Boolean(r.description?.includes('deficit=')))
       );
       if (hasOpenDispute) {
         return { chargebackLocked: true as const };

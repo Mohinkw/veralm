@@ -39,15 +39,18 @@ function CallbackHandler() {
 
         const { data: { session } } = await supabase.auth.getSession();
         if (session) {
+          document.cookie = 'veralm_has_session=1; Path=/; Max-Age=2592000; SameSite=Lax';
           router.replace(destination);
         } else {
           const { data: authListener } = supabase.auth.onAuthStateChange((event, sess) => {
             if (event === 'PASSWORD_RECOVERY') {
+              document.cookie = 'veralm_has_session=1; Path=/; Max-Age=2592000; SameSite=Lax';
               authListener.subscription.unsubscribe();
               router.replace('/login?recovery=1');
               return;
             }
             if (sess) {
+              document.cookie = 'veralm_has_session=1; Path=/; Max-Age=2592000; SameSite=Lax';
               authListener.subscription.unsubscribe();
               router.replace(destination);
             }

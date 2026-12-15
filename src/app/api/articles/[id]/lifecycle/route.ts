@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { isValidUuid, parseJsonObject, requireCreator } from '@/lib/auth/request';
+import { currentAgreementId, isValidUuid, parseJsonObject, requireCreator } from '@/lib/auth/request';
 import { deleteArticleEmbeddings, invalidateQueryCacheForArticle, processArticleEmbeddings } from '@/lib/ai';
 import { auditArticleSubmission } from '@/lib/ai-detector';
 import { executeRawSQL } from '@/db/client';
@@ -113,18 +113,9 @@ async function handle(request: NextRequest, { params }: Context) {
         return NextResponse.json({ ok: true, status: 'draft' });
       }
 
-      // publish_draft — enforce signed licensing agreement before publication
-      const { data: agreementRow } = await db
-        .from('licensing_agreements')
-        .select('id')
-        .eq('creator_id', creatorId)
-        .eq('is_current', true)
-        .is('revoked_at', null)
-        .order('agreed_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      if (!agreementRow?.id) {
+      // publish_draft — enforce canonical signed licensing agreement version + hash before publication
+      const agreementId = await currentAgreementId(db, creatorId);
+      if (!agreementId) {
         return NextResponse.json(
           { error: 'Please accept the Creator Licensing Agreement before publishing articles.' },
           { status: 403 }
@@ -148,7 +139,7 @@ async function handle(request: NextRequest, { params }: Context) {
           word_count: wordCount,
           status: nextStatus,
           licensing_status: nextStatus === 'approved' ? 'active' : 'pending',
-          licensing_agreement_id: agreementRow.id,
+          licensing_agreement_id: agreementId,
           approved_at: nextStatus === 'approved' ? new Date().toISOString() : null,
           submitted_at: new Date().toISOString(),
           composite_quality_score: audit.compositeQualityScore.toFixed(2),

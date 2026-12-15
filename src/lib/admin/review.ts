@@ -81,7 +81,7 @@ export async function reviewArticle(
 
       if (!article) return null;
 
-      if (action === 'approve' && !prior.approvedAt) {
+      if (action === 'approve' && prior.status !== 'approved') {
         await tx
           .update(creatorProfiles)
           .set({

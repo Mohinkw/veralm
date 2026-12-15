@@ -51,6 +51,14 @@ export async function GET(request: NextRequest) {
         .limit(1);
     }
 
+    if (row && row.isActive !== false) {
+      await db
+        .update(users)
+        .set({ lastSignIn: new Date() })
+        .where(eq(users.id, auth.user.id))
+        .catch(() => null);
+    }
+
     const isAdmin = Boolean(row?.isActive && ['admin', 'superadmin'].includes(row.role));
     const isPro =
       Boolean(row?.isActive !== false) &&

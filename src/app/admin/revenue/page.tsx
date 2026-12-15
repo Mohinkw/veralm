@@ -42,6 +42,12 @@ export default function AdminRevenuePage() {
   const [month, setMonth] = useState(currentMonth);
   const [subscriptionRevenue, setSubscriptionRevenue] = useState('');
   const [adRevenue, setAdRevenue] = useState('');
+  const [infrastructureCost, setInfrastructureCost] = useState('');
+  const [aiInferenceCost, setAiInferenceCost] = useState('');
+  const [paymentProcessingCost, setPaymentProcessingCost] = useState('');
+  const [plagiarismApiCost, setPlagiarismApiCost] = useState('');
+  const [otherCosts, setOtherCosts] = useState('');
+  const [confirmZeroCosts, setConfirmZeroCosts] = useState(true);
 
   const getToken = async () => {
     const { data: { session } } = await supabase.auth.getSession();
@@ -91,6 +97,12 @@ export default function AdminRevenuePage() {
           revenuePeriod: month,
           subscriptionRevenue: Number(subscriptionRevenue || 0),
           adRevenue: Number(adRevenue || 0),
+          infrastructureCost: Number(infrastructureCost || 0),
+          aiInferenceCost: Number(aiInferenceCost || 0),
+          paymentProcessingCost: Number(paymentProcessingCost || 0),
+          plagiarismApiCost: Number(plagiarismApiCost || 0),
+          otherCosts: Number(otherCosts || 0),
+          confirmZeroCosts,
         }),
       });
       const body = await res.json();
@@ -98,6 +110,11 @@ export default function AdminRevenuePage() {
       setMessage(`Saved revenue entry for ${month}.`);
       setSubscriptionRevenue('');
       setAdRevenue('');
+      setInfrastructureCost('');
+      setAiInferenceCost('');
+      setPaymentProcessingCost('');
+      setPlagiarismApiCost('');
+      setOtherCosts('');
       await fetchRevenue();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Save failed.');
@@ -308,6 +325,83 @@ export default function AdminRevenuePage() {
                 placeholder="0.00"
                 className="w-full bg-background border border-input rounded-lg px-3 py-2 text-sm"
               />
+            </div>
+            <div>
+              <label htmlFor="rev-infra" className="text-xs text-muted-foreground block mb-1">Infra Cost (USD)</label>
+              <input
+                id="rev-infra"
+                type="number"
+                step="0.01"
+                min="0"
+                value={infrastructureCost}
+                onChange={(e) => setInfrastructureCost(e.target.value)}
+                placeholder="0.00"
+                className="w-full bg-background border border-input rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="rev-ai-cost" className="text-xs text-muted-foreground block mb-1">AI Inference Cost</label>
+              <input
+                id="rev-ai-cost"
+                type="number"
+                step="0.01"
+                min="0"
+                value={aiInferenceCost}
+                onChange={(e) => setAiInferenceCost(e.target.value)}
+                placeholder="0.00"
+                className="w-full bg-background border border-input rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="rev-pay-cost" className="text-xs text-muted-foreground block mb-1">Payment Processing</label>
+              <input
+                id="rev-pay-cost"
+                type="number"
+                step="0.01"
+                min="0"
+                value={paymentProcessingCost}
+                onChange={(e) => setPaymentProcessingCost(e.target.value)}
+                placeholder="0.00"
+                className="w-full bg-background border border-input rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="rev-plag-cost" className="text-xs text-muted-foreground block mb-1">Plagiarism API Cost</label>
+              <input
+                id="rev-plag-cost"
+                type="number"
+                step="0.01"
+                min="0"
+                value={plagiarismApiCost}
+                onChange={(e) => setPlagiarismApiCost(e.target.value)}
+                placeholder="0.00"
+                className="w-full bg-background border border-input rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="rev-other-cost" className="text-xs text-muted-foreground block mb-1">Other Costs</label>
+              <input
+                id="rev-other-cost"
+                type="number"
+                step="0.01"
+                min="0"
+                value={otherCosts}
+                onChange={(e) => setOtherCosts(e.target.value)}
+                placeholder="0.00"
+                className="w-full bg-background border border-input rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="flex items-center gap-2 pt-5">
+              <input
+                id="rev-confirm-zero"
+                type="checkbox"
+                checked={confirmZeroCosts}
+                onChange={(e) => setConfirmZeroCosts(e.target.checked)}
+                className="h-4 w-4 rounded border-input"
+              />
+              <label htmlFor="rev-confirm-zero" className="text-xs text-muted-foreground">
+                Confirm $0 for blank costs
+              </label>
             </div>
             <div className="flex items-end">
               <button

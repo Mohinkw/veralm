@@ -13,7 +13,7 @@ const PRIVATE_PREFIXES = [
   '/creators/articles',
   '/creators/profile',
   '/creators/analytics',
-  '/creators/payouts',
+  '/creators/earnings',
 ];
 
 function hasSession(request: NextRequest): boolean {
@@ -47,6 +47,6 @@ export const config = {
     '/creators/articles/:path*',
     '/creators/profile/:path*',
     '/creators/analytics/:path*',
-    '/creators/payouts/:path*',
+    '/creators/earnings/:path*',
   ],
 };

@@ -148,9 +148,9 @@ export async function POST(request: NextRequest) {
         const responses = validMessages.map((m) => m.responseJson);
         const feedbacks = validMessages.map((m) => m.feedback);
         await client.query(
-          `INSERT INTO conversation_messages (conversation_id, user_id, role, content, response_json, feedback)
-           SELECT $1, $2, r, c, resp::jsonb, fb
-           FROM unnest($3::text[], $4::text[], $5::text[], $6::int[]) AS t(r, c, resp, fb)`,
+          `INSERT INTO conversation_messages (conversation_id, user_id, role, content, response_json, feedback, created_at)
+           SELECT $1, $2, r, c, resp::jsonb, fb, NOW() + (ord * interval '1 millisecond')
+           FROM unnest($3::text[], $4::text[], $5::text[], $6::int[]) WITH ORDINALITY AS t(r, c, resp, fb, ord)`,
           [targetConvId, auth.user.id, roles, contents, responses, feedbacks]
         );
       }

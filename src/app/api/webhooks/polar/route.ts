@@ -428,19 +428,20 @@ export async function POST(request: NextRequest) {
                   .returning({ balance: users.apiCreditBalanceCents });
 
                 if (updatedUser) {
+                  const deficitCents = Math.max(0, deltaCents - (existingUser?.balance ?? 0));
                   await tx.insert(apiCreditTransactions).values({
                     userId: origTx.userId,
-                    amountCents: -deltaCents,
+                    amountCents: -Math.min(existingUser?.balance ?? 0, deltaCents),
                     balanceAfterCents: updatedUser.balance,
                     txType: 'refund',
-                    description: `Polar order refund (${orderId})`,
+                    description: `Polar order refund (${orderId}${deficitCents > 0 ? `, deficit=${deficitCents}c` : ''})`,
                     paymentIntentId: orderId,
                     provider: 'polar',
                     providerRefundId: `polar_refund:${orderId}:${targetReverse}`,
                     providerEventId: eventId,
                   });
 
-                  if ((existingUser?.balance ?? 0) < deltaCents) {
+                  if (deficitCents > 0) {
                     await tx
                       .update(apiKeys)
                       .set({ isActive: false, disabledReason: 'chargeback_deficit' })

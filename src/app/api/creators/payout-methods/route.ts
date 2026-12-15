@@ -227,7 +227,14 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: 'Payout method not found.' }, { status: 404 });
     }
 
-    return NextResponse.json({ success: true, method: updated });
+    return NextResponse.json({
+      success: true,
+      method: {
+        ...updated,
+        accountIdentifier: maskAccountIdentifier(updated.accountIdentifier),
+        detailsJson: {},
+      },
+    });
   } catch (err) {
     console.error('[PayoutMethods PATCH] Error:', err);
     return NextResponse.json({ error: 'Could not update default method.' }, { status: 500 });

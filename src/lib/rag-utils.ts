@@ -274,7 +274,7 @@ const CITATION_STOPWORDS = new Set([
 
 function extractContentTokens(text: string): Set<string> {
   const tokens = new Set<string>();
-  const matches = text.toLowerCase().matchAll(/[\p{L}\p{N}]{2,}/gu);
+  const matches = text.toLowerCase().matchAll(/[\p{L}\p{M}\p{N}]{2,}/gu);
   for (const m of matches) {
     const w = m[0];
     const isNumeric = /\d/.test(w);

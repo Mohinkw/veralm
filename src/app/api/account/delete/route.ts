@@ -44,14 +44,18 @@ export async function POST(request: NextRequest) {
         email: users.email,
         billingProvider: users.billingProvider,
         providerSubscriptionId: users.providerSubscriptionId,
+        subscriptionStatus: users.subscriptionStatus,
       })
       .from(users)
       .where(eq(users.id, userId))
       .limit(1);
 
     const alreadyScrubbed = billingAccount?.email === anonymizedEmail;
+    const isTerminalSub = ['canceled', 'revoked', 'refunded', 'inactive', 'incomplete_expired'].includes(
+      billingAccount?.subscriptionStatus || ''
+    );
 
-    if (!alreadyScrubbed && billingAccount?.providerSubscriptionId) {
+    if (!alreadyScrubbed && billingAccount?.providerSubscriptionId && !isTerminalSub) {
       if (billingAccount.billingProvider === 'stripe') {
         if (!process.env.STRIPE_SECRET_KEY) {
           return NextResponse.json(
@@ -67,7 +71,7 @@ export async function POST(request: NextRequest) {
             signal: AbortSignal.timeout(10_000),
           }
         );
-        if (!stripeRes.ok && stripeRes.status !== 404) {
+        if (!stripeRes.ok && stripeRes.status !== 404 && stripeRes.status !== 400) {
           console.error('[Account Delete] Stripe cancel failed:', stripeRes.status);
           return NextResponse.json(
             { error: 'Could not cancel active Stripe subscription. Please try again.' },
@@ -91,7 +95,7 @@ export async function POST(request: NextRequest) {
             signal: AbortSignal.timeout(10_000),
           }
         );
-        if (!polarRes.ok && polarRes.status !== 404) {
+        if (!polarRes.ok && ![403, 404, 410, 422].includes(polarRes.status)) {
           console.error('[Account Delete] Polar cancel failed:', polarRes.status);
           return NextResponse.json(
             { error: 'Could not cancel active Polar subscription. Please try again.' },
