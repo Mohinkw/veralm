@@ -176,6 +176,8 @@ async function fetchArticle(slugOrId: string) {
         a.original_publisher,
         a.original_url,
         a.license_type,
+        a.references_json,
+        a.source_links,
         cp.id as author_id,
         cp.user_id as author_user_id,
         COALESCE(cp.display_name, 'Verified Contributor') as author_name,
@@ -212,7 +214,7 @@ async function fetchArticle(slugOrId: string) {
     const { data } = await client
       .from('articles')
       .select(
-        'id, title, slug, content, excerpt, tags, images_json, word_count, status, approved_at, created_at, composite_quality_score, licensing_status, withdrawal_effective_at, provenance_role, original_publisher, original_url, license_type, creator_profiles(id, user_id, display_name, bio, profile_image_url, reputation_tier, reputation_score, is_active)'
+        'id, title, slug, content, excerpt, tags, images_json, word_count, status, approved_at, created_at, composite_quality_score, licensing_status, withdrawal_effective_at, provenance_role, original_publisher, original_url, license_type, references_json, source_links, creator_profiles(id, user_id, display_name, bio, profile_image_url, reputation_tier, reputation_score, is_active)'
       )
       .eq(lookupCol, slugOrId)
       .eq('status', 'approved')
@@ -574,6 +576,51 @@ export default async function ArticlePreviewPage({ params, searchParams }: Props
                     ))}
                   </div>
                 )}
+
+                {/* Referenced Sources (compact small-font attribution) */}
+                {(() => {
+                  const rawRefs: unknown[] = Array.isArray((article as any)?.references_json)
+                    ? (article as any).references_json
+                    : Array.isArray((article as any)?.source_links)
+                      ? (article as any).source_links
+                      : [];
+                  const validRefs = rawRefs
+                    .map((item) => {
+                      if (typeof item === 'string') {
+                        const safe = sanitizeHttpUrl(item);
+                        return safe ? { url: safe, label: safe } : null;
+                      }
+                      if (item && typeof item === 'object') {
+                        const obj = item as { url?: string; title?: string; publisher?: string };
+                        const safe = sanitizeHttpUrl(obj.url);
+                        if (!safe) return null;
+                        const label = obj.publisher || obj.title || safe;
+                        return { url: safe, label };
+                      }
+                      return null;
+                    })
+                    .filter((x): x is { url: string; label: string } => Boolean(x));
+
+                  if (validRefs.length === 0) return null;
+                  return (
+                    <div className="mt-6 pt-4 border-t border-border/60 text-[11px] leading-relaxed text-muted-foreground">
+                      <span className="font-medium text-foreground/70 mr-1.5">Sources:</span>
+                      <span className="inline-flex flex-wrap gap-x-3 gap-y-1">
+                        {validRefs.map((ref, idx) => (
+                          <a
+                            key={idx}
+                            href={ref.url}
+                            target="_blank"
+                            rel="noopener noreferrer nofollow"
+                            className="hover:text-foreground underline underline-offset-2 decoration-border transition-colors"
+                          >
+                            [{idx + 1}] {ref.label}
+                          </a>
+                        ))}
+                      </span>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Rate This Article (1 - 10) */}

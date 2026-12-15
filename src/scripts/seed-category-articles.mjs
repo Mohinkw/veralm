@@ -139,7 +139,7 @@ function buildCandidates(modelsOverride = null) {
   return pairs;
 }
 
-async function callGemini(prompt, modelsOverride = null, maxOutputTokens = 8192) {
+async function callGemini(prompt, modelsOverride = null, maxOutputTokens = 8192, jsonMode = false) {
   if (!keys.length) throw new Error('No Gemini API keys configured.');
   for (let cycle = 0; cycle < 20; cycle++) {
     let sawTransient = false;
@@ -150,12 +150,14 @@ async function callGemini(prompt, modelsOverride = null, maxOutputTokens = 8192)
       if ((pairCooldown.get(pairKey) || 0) > now) continue;
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(k)}`;
       try {
+        const generationConfig = { temperature: 0.3, maxOutputTokens };
+        if (jsonMode) generationConfig.responseMimeType = 'application/json';
         const res = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             contents: [{ role: 'user', parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 0.3, maxOutputTokens },
+            generationConfig,
           }),
           signal: AbortSignal.timeout(35_000),
         });
@@ -252,9 +254,11 @@ function isScrapableArticleUrl(rawUrl) {
   }
 }
 
+const BOILERPLATE_RE = /\b(subscribe|sign up|newsletter|cookie policy|privacy policy|terms of service|all rights reserved|read more|share this|advertisement|click here|leave a comment|table of contents|written by|updated on|medically reviewed|affiliate disclosure|copyright ©|created from .* using ai|ai can make mistakes|britannica sources|author information|copyright and license information|materials provided by|content may be edited for style and length|related topics|related terms)\b|^(abstract|introduction|figure \d+\.|table \d+\.|abbreviation:|received \d{4}|doi:\s*10\.)/i;
+
 function extractReadableText(html) {
   const $ = cheerio.load(html);
-  $('script, style, noscript, iframe, svg, nav, footer, header, aside, form, [role="navigation"], [role="banner"], .cookie-banner, .advertisement, .ads, .sidebar').remove();
+  $('script, style, noscript, iframe, svg, nav, footer, header, aside, form, [role="navigation"], [role="banner"], .cookie-banner, .advertisement, .ads, .sidebar, .related-posts, .comments, .author-bio').remove();
 
   const candidates = ['article', 'main', '[role="main"]', '.post-content', '.entry-content', '.article-content', '.article-body', '#content'];
   let root = null;
@@ -267,15 +271,61 @@ function extractReadableText(html) {
   }
   if (!root) root = $('body');
 
-  const chunks = [];
-  root.find('h1, h2, h3, p, li').each((_, el) => {
-    const txt = $(el).text().replace(/\s+/g, ' ').trim();
-    if (txt.length >= 25) chunks.push(txt);
+  const blocks = [];
+  const seen = new Set();
+  root.find('h2, h3, p, li').each((_, el) => {
+    const tag = el.tagName?.toLowerCase();
+    let txt = $(el)
+      .text()
+      .replace(/\s+/g, ' ')
+      .replace(/\s*:\s*\d+[–-]\d+\b/g, '')
+      .replace(/\[\d+(?:,\s*\d+)*\]/g, '')
+      .trim();
+    if (!txt || BOILERPLATE_RE.test(txt)) return;
+    if ((tag === 'h2' || tag === 'h3') && (txt.length < 8 || txt.length > 110)) return;
+    if (tag === 'p') {
+      if (txt.length < 40) return;
+      if (!/^[A-Z0-9"'(\[]/.test(txt)) return;
+      if (!/[.!?:)"'\]\u201d]$/.test(txt)) return;
+    }
+    if (tag === 'li' && txt.length < 18) return;
+    if (/^https?:\/\//i.test(txt)) return;
+    const key = txt.toLowerCase().slice(0, 80);
+    if (seen.has(key)) return;
+    seen.add(key);
+
+    if (tag === 'h2') blocks.push(`## ${txt}`);
+    else if (tag === 'h3') blocks.push(`### ${txt}`);
+    else if (tag === 'li') blocks.push(`- ${txt}`);
+    else blocks.push(txt);
   });
 
-  const text = (chunks.length ? chunks.join('\n') : root.text().replace(/\s+/g, ' ').trim());
+  // Keep complete paragraphs/blocks up to 9000 chars without mid-sentence truncation
+  let text = '';
+  for (const b of blocks) {
+    if (text.length + b.length + 2 > 9000) break;
+    text = text ? `${text}\n\n${b}` : b;
+  }
   const title = $('meta[property="og:title"]').attr('content')?.trim() || $('title').text().trim();
-  return { title, text: text.slice(0, 5500) };
+  return { title, text };
+}
+
+async function readLimitedText(res, maxBytes = 600 * 1024) {
+  if (!res.body) return await res.text();
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 async function fetchPageFast(url) {
@@ -291,7 +341,12 @@ async function fetchPageFast(url) {
       signal: AbortSignal.timeout(5_500),
     });
     if (res.ok && (res.headers.get('content-type') || '').includes('text/html')) {
-      const html = await res.text();
+      const len = Number(res.headers.get('content-length') || '0');
+      if (len > 3_500_000) {
+        res.body?.cancel().catch(() => {});
+        return null;
+      }
+      const html = await readLimitedText(res, 600 * 1024);
       const extracted = extractReadableText(html);
       if (extracted.text.length >= 500) return extracted;
     }
@@ -337,12 +392,14 @@ async function searchAndScrapeWeb(query, targetSources = 8) {
       if (candidates.length >= 14) break;
     }
 
-    // Parallel fast fetch across all candidates first
-    const fastResults = await Promise.all(candidates.map((c) => fetchPageFast(c.url)));
+    // Fetch top 9 candidates first to save bandwidth; only fetch remaining 5 if needed
+    const primaryBatch = candidates.slice(0, 9);
+    const reserveBatch = candidates.slice(9);
+    const fastResults = await Promise.all(primaryBatch.map((c) => fetchPageFast(c.url)));
     const sources = [];
     const failed = [];
-    for (let i = 0; i < candidates.length; i++) {
-      const c = candidates[i];
+    for (let i = 0; i < primaryBatch.length; i++) {
+      const c = primaryBatch[i];
       const scraped = fastResults[i];
       if (scraped) {
         if (sources.length < targetSources) {
@@ -350,6 +407,21 @@ async function searchAndScrapeWeb(query, targetSources = 8) {
         }
       } else {
         failed.push(c);
+      }
+    }
+
+    if (sources.length < 6 && reserveBatch.length > 0) {
+      const reserveResults = await Promise.all(reserveBatch.map((c) => fetchPageFast(c.url)));
+      for (let i = 0; i < reserveBatch.length; i++) {
+        const c = reserveBatch[i];
+        const scraped = reserveResults[i];
+        if (scraped) {
+          if (sources.length < targetSources) {
+            sources.push({ title: scraped.title || c.title, url: c.url, publisher: c.host, excerpt: scraped.text });
+          }
+        } else {
+          failed.push(c);
+        }
       }
     }
 
@@ -398,9 +470,74 @@ function maxEightGramOverlap(articleText, sources) {
   return Number(((matches / total) * 100).toFixed(2));
 }
 
-function scoreArticle(md, sources = []) {
+const AI_CLICHE_PATTERNS = [
+  /\bdelve into\b/i,
+  /\ba testament to\b/i,
+  /\bvibrant tapestry\b/i,
+  /\brich tapestry\b/i,
+  /\bin today's (fast-paced|rapidly evolving) world\b/i,
+  /\bit is worth noting that\b/i,
+  /\bfosters a sense of\b/i,
+  /\bpaves the way for\b/i,
+  /\bgame-changer\b/i,
+  /\bin conclusion,?\b/i,
+  /\bit remains to be seen\b/i,
+  /\bcrucial landscape\b/i,
+];
+
+function estimateLocalAiPct(md) {
+  const sentences = md
+    .replace(/```[\s\S]*?```/g, '')
+    .split(/[.!?]+(?:\s+|$)/)
+    .map((s) => s.trim().split(/\s+/).filter(Boolean).length)
+    .filter((len) => len > 2);
+
+  let stdDev = 5.0;
+  if (sentences.length >= 5) {
+    const mean = sentences.reduce((a, b) => a + b, 0) / sentences.length;
+    const variance = sentences.reduce((s, l) => s + Math.pow(l - mean, 2), 0) / sentences.length;
+    stdDev = Math.sqrt(variance);
+  }
+
+  let aiScore = 30;
+  if (stdDev < 3.2) aiScore += 25;
+  else if (stdDev < 5.0) aiScore += 12;
+  else if (stdDev > 7.0) aiScore -= 10;
+
+  for (const re of AI_CLICHE_PATTERNS) {
+    if (re.test(md)) aiScore += 10;
+  }
+
+  const boldBulletCount = (md.match(/^\s*[-*]\s+\*\*[^*]+:\*\*/gm) || []).length;
+  if (boldBulletCount > 8) aiScore += 15;
+  else if (boldBulletCount > 4) aiScore += 8;
+
+  return Math.max(5, Math.min(98, Math.round(aiScore)));
+}
+
+async function scoreNeuralAiPct(text) {
+  try {
+    const res = await fetch('http://127.0.0.1:8090/score', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: text.slice(0, 12000) }),
+      signal: AbortSignal.timeout(2_500),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return typeof data?.ai_pct === 'number' ? data.ai_pct : null;
+  } catch {
+    return null;
+  }
+}
+
+function scoreArticle(md, sources = [], neuralAiPct = null) {
   const words = md.trim().split(/\s+/).filter(Boolean);
   const overlapPct = sources.length ? maxEightGramOverlap(md, sources) : 0;
+  const heuristicAiPct = estimateLocalAiPct(md);
+  const localAiPct = neuralAiPct !== null
+    ? Math.round(heuristicAiPct * 0.4 + neuralAiPct * 0.6)
+    : heuristicAiPct;
   let s = 55 + Math.min(25, words.length / 80);
   if (/(^|\n)#{1,4}\s+.+/m.test(md)) s += 10;
   if (words.length >= 1000) s += 10;
@@ -408,8 +545,10 @@ function scoreArticle(md, sources = []) {
   return {
     wordCount: words.length,
     overlapPct,
+    localAiPct,
+    neuralAiPct,
     composite,
-    passed: words.length >= 850 && words.length <= 3200 && composite >= 75,
+    passed: words.length >= 850 && words.length <= 3200 && composite >= 75 && localAiPct <= 70,
   };
 }
 
@@ -458,8 +597,8 @@ async function publishOneDraft(pool, d, cur) {
         d.qualityScore || 85,
         d.wordCount,
         Array.isArray(d.searchTerms) ? d.searchTerms : [],
-        JSON.stringify([]),
-        JSON.stringify([]),
+        JSON.stringify((d.localResearchSources || d.references || []).map((r) => r.url).filter(Boolean)),
+        JSON.stringify(d.localResearchSources || d.references || []),
       ]
     );
     const articleId = aRes.rows[0]?.id;
@@ -529,6 +668,120 @@ async function publishApproved(tracker, curators) {
   }
 }
 
+function assembleHumanArticle(sources, targetWords = 1750) {
+  // Sort sources so richest/longest article forms the primary structural backbone
+  const ordered = [...sources].sort((a, b) => (b.excerpt?.length || 0) - (a.excerpt?.length || 0));
+  const outBlocks = [];
+  const seen5Grams = new Set();
+  let words = 0;
+
+  const isDuplicateBlock = (txt) => {
+    const w = txt.toLowerCase().replace(/[^a-z0-9\s]+/g, ' ').split(/\s+/).filter(Boolean);
+    if (w.length < 6) return false;
+    let hits = 0;
+    const total = w.length - 4;
+    for (let i = 0; i <= w.length - 5; i++) {
+      if (seen5Grams.has(w.slice(i, i + 5).join(' '))) hits++;
+    }
+    return hits / Math.max(1, total) > 0.35;
+  };
+
+  const recordBlock = (txt) => {
+    const w = txt.toLowerCase().replace(/[^a-z0-9\s]+/g, ' ').split(/\s+/).filter(Boolean);
+    for (let i = 0; i <= w.length - 5; i++) {
+      seen5Grams.add(w.slice(i, i + 5).join(' '));
+    }
+  };
+
+  for (const src of ordered) {
+    if (words >= targetWords) break;
+    const rawBlocks = (src.excerpt || '').split(/\n{2,}/).map((b) => b.trim()).filter(Boolean);
+    let pendingHeading = null;
+    for (const blk of rawBlocks) {
+      if (words >= 2400) break;
+      if (blk.startsWith('## ') || blk.startsWith('### ')) {
+        if (words >= targetWords) break;
+        pendingHeading = blk;
+        continue;
+      }
+      if (isDuplicateBlock(blk)) continue;
+      if (pendingHeading) {
+        if (!isDuplicateBlock(pendingHeading)) {
+          outBlocks.push(pendingHeading);
+          recordBlock(pendingHeading);
+          words += pendingHeading.split(/\s+/).length;
+        }
+        pendingHeading = null;
+      }
+      outBlocks.push(blk);
+      recordBlock(blk);
+      words += blk.split(/\s+/).length;
+    }
+  }
+
+  return outBlocks.join('\n\n');
+}
+
+function buildParagraphPool(sources, maxTotalChars = 24000) {
+  // Score each scraped source for human-ness BEFORE pooling:
+  // prioritize high sentence burstiness (stdDev > 7.0) and low localAiPct, and reject Bold Label: AI-listicle blogs
+  const scored = sources.map((src) => {
+    const text = src.excerpt || '';
+    const aiPct = estimateLocalAiPct(text);
+    const listicleLines = (text.match(/^\s*-\s+(?:\*\*[^*]+:\*\*|[A-Z][^:\n]{2,45}:\s)/gm) || []).length;
+    const sentences = text.split(/[.!?]+(?:\s+|$)/).map((s) => s.trim().split(/\s+/).filter(Boolean).length).filter((l) => l > 2);
+    let stdDev = 5.0;
+    if (sentences.length >= 5) {
+      const mean = sentences.reduce((a, b) => a + b, 0) / sentences.length;
+      stdDev = Math.sqrt(sentences.reduce((s, l) => s + Math.pow(l - mean, 2), 0) / sentences.length);
+    }
+    const isListicleAi = listicleLines > 4 || aiPct > 55;
+    return { src, aiPct, stdDev, listicleLines, isListicleAi };
+  });
+
+  const cleanHuman = scored.filter((s) => !s.isListicleAi);
+  const active = cleanHuman.length >= 2 ? cleanHuman : scored;
+  const ordered = [...active].sort((a, b) => {
+    const aBonus = a.stdDev > 7.0 ? -15 : 0;
+    const bBonus = b.stdDev > 7.0 ? -15 : 0;
+    return (a.aiPct + aBonus) - (b.aiPct + bBonus) || (b.src.excerpt?.length || 0) - (a.src.excerpt?.length || 0);
+  });
+
+  const pool = [];
+  const seen5Grams = new Set();
+  let totalChars = 0;
+
+  const isDup = (txt) => {
+    const w = txt.toLowerCase().replace(/[^a-z0-9\s]+/g, ' ').split(/\s+/).filter(Boolean);
+    if (w.length < 6) return false;
+    let hits = 0;
+    const total = w.length - 4;
+    for (let i = 0; i <= w.length - 5; i++) {
+      if (seen5Grams.has(w.slice(i, i + 5).join(' '))) hits++;
+    }
+    return hits / Math.max(1, total) > 0.35;
+  };
+  const rec = (txt) => {
+    const w = txt.toLowerCase().replace(/[^a-z0-9\s]+/g, ' ').split(/\s+/).filter(Boolean);
+    for (let i = 0; i <= w.length - 5; i++) seen5Grams.add(w.slice(i, i + 5).join(' '));
+  };
+
+  for (const item of ordered) {
+    const blocks = (item.src.excerpt || '').split(/\n{2,}/).map((b) => b.trim()).filter(Boolean);
+    for (const blk of blocks) {
+      if (blk.startsWith('## ') || blk.startsWith('### ')) continue;
+      // Skip AI-listicle "- Label: description" bullets inside the pool
+      if (/^-\s+(?:\*\*[^*]+:\*\*|[A-Z][^:\n]{2,45}:\s)/.test(blk)) continue;
+      if (blk.length < 45 || isDup(blk)) continue;
+      if (totalChars + blk.length > maxTotalChars) return pool;
+      rec(blk);
+      pool.push({ id: pool.length + 1, text: blk, words: blk.split(/\s+/).length });
+      totalChars += blk.length;
+    }
+  }
+  return pool;
+}
+
 async function main() {
   const qData = JSON.parse(fs.readFileSync(QUESTIONS_PATH, 'utf8'));
   const curators = JSON.parse(fs.readFileSync(CURATORS_PATH, 'utf8'));
@@ -567,73 +820,105 @@ async function main() {
         }
 
         console.log(`\n[${WORKER_ID || 'main'}][${cat.category}] (${qid}) "${question}" (${sources.length} scraped websites)`);
-      const sourceBlock = sources
-        .map((s, idx) => `### Source [${idx + 1}]: ${s.title} (${s.publisher} | ${s.url})\n${s.excerpt}`)
-        .join('\n\n');
 
-      const compilePrompt = [
-        `You are ${cur.display_name}, compiling a complete reference guide in ${cat.category} answering: "${question}".`,
-        `CRITICAL COMPILATION RULES:`,
-        `1. DO NOT rewrite or paraphrase everything from scratch into generic AI prose. Follow the natural structure and flow of the strongest human-written sources below, and keep most of the original human wording, phrasing, examples, and technical explanations intact.`,
-        `2. Your job is to COMPILE and COMPLETE the guide across all ${sources.length} sources: combine complementary sections from multiple sources into one seamless, thorough 1,200–2,400 word article (between 1,000 and 3,000 words), smoothing only transitions where two sources join.`,
-        `3. Do NOT use rigid AI templates (no ASCII box diagrams, no "Direct Overview & Core Definition", no "Key Takeaways" summary box, no repetitive "* **Bold Label:** ..." bullet lists, and zero AI clichés like "delve", "tapestry", "game-changer", "crucial landscape"). Write plain, natural paragraphs and normal subheadings as human bloggers/engineers write.`,
-        `4. Remove any third-party brand names, third-party author names, external URLs, and [1]/[2] citation brackets so it reads as an original, complete VeraLM article.`,
-        `\nHUMAN-WRITTEN WEB SOURCES (${sources.length} websites):\n${sourceBlock}`,
-      ].join('\n');
+      const pool = buildParagraphPool(sources, 24000);
+      const poolText = pool.map((p) => `[P${p.id}] (${p.words}w) ${p.text}`).join('\n\n');
 
-      const rawDraft = await callGemini(compilePrompt, null, 8192);
-
-      const verifyPrompt = [
-        `You are a strict fact-checker and SEO editor for VeraLM.`,
-        `Task 1 (Verify): Check the DRAFT ARTICLE against the ${sources.length} WEB SOURCES. Flag any factual errors, unsupported numbers, or leftover third-party URLs/author names/[1] brackets as exact find/replace fixes. Do NOT rewrite the human prose into AI-sounding text.`,
-        `Task 2 (SEO): Extract the best, authentic search terms real users type into Google/Bing for this topic so this page ranks well on search engines.`,
-        `Return ONLY valid JSON (no markdown fences) with this exact compact shape (do NOT repeat the whole article):`,
+      const selectPrompt = [
+        `You are an expert editor and SEO specialist for VeraLM.`,
+        `Question to answer: "${question}" (Category: ${cat.category}).`,
+        `Below are ${pool.length} numbered human-written paragraphs [P1]..[P${pool.length}] scraped from real articles.`,
+        `YOUR JOB: Select and organize the best paragraphs to form a complete, coherent 1,200–2,000 word article that directly answers the question.`,
+        `STRICT RULES:`,
+        `1. NEVER rewrite, rephrase, paraphrase, or summarize the paragraphs. Only pick their integer IDs (e.g. [1, 4, 7]) so the original human-written contents are kept intact and compiled perfectly under clear H2 headings.`,
+        `2. EXCLUDE any paragraph that is off-topic, a biography/interview unrelated to the core question, or incomplete.`,
+        `3. Write a brief 2-sentence introParagraph directly answering the question, and a brief 1-2 sentence closingParagraph so the article ends cleanly.`,
+        `4. List any third-party brand/site/author names found in selected paragraphs in brandReplacements: [{"find": "...", "replace": "..."}].`,
+        `5. Extract authentic SEO metadata: seoTitle (<65 chars), metaDescription (140-158 chars), primaryKeyword, and 5-8 searchTerms.`,
+        `Return ONLY valid JSON:`,
         `{`,
-        `  "seoTitle": "concise search-optimized title under 65 chars",`,
-        `  "metaDescription": "140-158 char compelling summary containing the primary search term",`,
-        `  "primaryKeyword": "single best authentic search query",`,
-        `  "searchTerms": ["5 to 8 authentic long-tail search terms/keywords"],`,
-        `  "verificationSummary": "1-2 sentences noting what was verified or corrected",`,
-        `  "corrections": [{"find": "exact problematic sentence or phrase if any", "replace": "verified replacement or empty string"}]`,
+        `  "seoTitle": "...",`,
+        `  "metaDescription": "...",`,
+        `  "primaryKeyword": "...",`,
+        `  "searchTerms": ["..."],`,
+        `  "introParagraph": "...",`,
+        `  "sections": [{"heading": "Clear H2 Heading", "paragraphIds": [1, 2, 5]}],`,
+        `  "closingParagraph": "...",`,
+        `  "brandReplacements": [{"find": "...", "replace": "..."}]`,
         `}`,
-        `\nDRAFT ARTICLE:\n${rawDraft}`,
-        `\nRESEARCH SOURCES:\n${sourceBlock}`,
+        `\nNUMBERED HUMAN PARAGRAPHS:\n${poolText}`,
       ].join('\n');
 
-      let body = rawDraft;
+      let body = '';
       let seoTitle = question.replace(/\?+$/, '');
       let metaDescription = '';
       let primaryKeyword = seoTitle.toLowerCase();
       let searchTerms = [];
-      let verificationSummary = '';
+      let verificationSummary = 'Curated by Gemini Paragraph-ID selection; body paragraphs rendered verbatim from human-authored sources.';
 
       try {
-        const verifyRaw = await callGemini(verifyPrompt, null, 1536);
-        const cleaned = verifyRaw.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+        const cleanRaw = await callGemini(selectPrompt, null, 2048, true);
+        const cleaned = cleanRaw.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
         const parsed = JSON.parse(cleaned);
-        if (Array.isArray(parsed.corrections)) {
-          for (const c of parsed.corrections) {
-            if (c?.find && typeof c.replace === 'string' && body.includes(c.find)) {
-              body = body.replace(c.find, c.replace);
+        const byId = new Map(pool.map((p) => [p.id, p.text]));
+        const usedIds = new Set();
+        const parts = [];
+        if (parsed.introParagraph && typeof parsed.introParagraph === 'string' && parsed.introParagraph.trim().length > 35) {
+          parts.push(parsed.introParagraph.trim());
+        }
+        if (Array.isArray(parsed.sections)) {
+          for (const sec of parsed.sections) {
+            if (!sec?.heading || !Array.isArray(sec.paragraphIds)) continue;
+            const secParas = [];
+            for (const rawId of sec.paragraphIds) {
+              const id = Number(rawId);
+              if (!byId.has(id) || usedIds.has(id)) continue;
+              usedIds.add(id);
+              secParas.push(byId.get(id));
+            }
+            if (secParas.length > 0) {
+              parts.push(`## ${String(sec.heading).trim()}`);
+              parts.push(...secParas);
+            }
+          }
+        }
+        if (parsed.closingParagraph && typeof parsed.closingParagraph === 'string' && parsed.closingParagraph.trim().length > 30) {
+          parts.push(parsed.closingParagraph.trim());
+        }
+        body = parts.join('\n\n');
+
+        if (Array.isArray(parsed.brandReplacements)) {
+          for (const rep of parsed.brandReplacements) {
+            if (rep?.find && typeof rep.replace === 'string' && body.includes(rep.find)) {
+              body = body.split(rep.find).join(rep.replace);
             }
           }
         }
         if (parsed.seoTitle) seoTitle = String(parsed.seoTitle).slice(0, 120);
         if (parsed.metaDescription) metaDescription = String(parsed.metaDescription).slice(0, 220);
         if (parsed.primaryKeyword) primaryKeyword = String(parsed.primaryKeyword).slice(0, 120);
-        if (parsed.verificationSummary) verificationSummary = String(parsed.verificationSummary).slice(0, 400);
         if (Array.isArray(parsed.searchTerms)) {
           searchTerms = parsed.searchTerms.map((t) => String(t).trim()).filter(Boolean).slice(0, 8);
         }
       } catch (e) {
-        console.warn(`  [Verify/SEO fallback] ${e.message}`);
+        console.warn(`  [Select/SEO fallback] ${e.message}`);
       }
 
-      // Strip any stray [1] citation markers if any slipped through
-      body = body.replace(/\s*\[\d+(?:,\s*\d+)*\]/g, '').trim() + '\n';
+      if (body.trim().split(/\s+/).filter(Boolean).length < 850) {
+        body = assembleHumanArticle(sources, 1750);
+        verificationSummary = 'Fallback to direct human-paragraph assembly.';
+      }
+
+      // Clean up extra blank lines and any stray [1] citation markers or URLs
+      body = body
+        .replace(/https?:\/\/\S+/gi, '')
+        .replace(/\s*\[\d+(?:,\s*\d+)*\]/g, '')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim() + '\n';
 
       const localResearchSources = sources.map((s, i) => ({ index: i + 1, title: s.title, url: s.url, publisher: s.publisher }));
-      const quality = scoreArticle(body, sources);
+      const neuralAiPct = await scoreNeuralAiPct(body);
+      const quality = scoreArticle(body, sources, neuralAiPct);
       const slug = slugify(seoTitle || question);
       let status = quality.passed ? (AUTO_PUBLISH ? 'approved' : 'drafted') : 'rejected';
       const relFile = `articles/${cat.slug}/${qid}-${slug}.json`;
@@ -657,6 +942,7 @@ async function main() {
           articleId: null,
           wordCount: quality.wordCount,
           overlapPct: quality.overlapPct,
+          localAiPct: quality.localAiPct,
           qualityScore: quality.composite,
           passedQualityGate: true,
           sourcesCount: sources.length,
@@ -690,6 +976,7 @@ async function main() {
         search_terms: searchTerms,
         sources_count: sources.length,
         overlap_pct: quality.overlapPct,
+        local_ai_pct: quality.localAiPct,
         status,
         article_id: articleId,
         veralm_url: veralmUrl,
