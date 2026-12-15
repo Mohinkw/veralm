@@ -69,7 +69,7 @@ export default async function LeaderboardPage() {
               Most Cited Experts
             </h1>
             <p className="text-sm text-muted-foreground max-w-xl mx-auto">
-              Ranked by verified AI answer citations and approved publications in the VeraLM Knowledge Vault.
+              Ranked by verified AI answer citations and approved publications in the VeraLM Human Brain.
             </p>
           </div>
 

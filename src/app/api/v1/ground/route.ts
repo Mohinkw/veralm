@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { authenticateAndMeterApiKey } from '@/lib/api-key-auth';
 import { parseJsonObject } from '@/lib/auth/request';
 import { recordQueryAndAttribution } from '@/lib/services/attribution';
-import { mapCitation, mapArticle, searchKnowledgeBase } from '@/lib/services/search';
+import { mapCitation, mapArticle, searchKnowledgeBase } from '@/lib/services/knowledge';
 import type { SearchArticleUsed } from '@/types';
 
 export async function POST(request: NextRequest) {

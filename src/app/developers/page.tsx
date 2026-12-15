@@ -63,7 +63,7 @@ type CreditTx = {
 
 const ALL_SCOPES = [
   { id: 'ground:read', label: 'Grounding API' },
-  { id: 'chat:write', label: 'Chat / Search API' },
+  { id: 'chat:write', label: 'Chat & Grounding API' },
   { id: 'mcp:read', label: 'MCP Server' },
 ];
 

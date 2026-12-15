@@ -123,8 +123,8 @@ export async function generateMetadata({
   const article = await fetchArticle(slug);
   if (!article) {
     return {
-      title: 'Verified Knowledge Source',
-      description: 'Grounding knowledge vault for the VeraLM AI model.',
+      title: 'Verified Human Brain Source',
+      description: 'Grounding Human Brain for the VeraLM AI model.',
     };
   }
 
@@ -682,7 +682,7 @@ export default async function ArticlePreviewPage({ params, searchParams }: Props
                 </h2>
 
                 <p className="text-sm text-muted-foreground max-w-lg mx-auto mb-6 leading-relaxed">
-                  This in-depth investigative article by <span className="font-semibold text-foreground">{authorName}</span> is part of the verified VeraLM Knowledge Vault.
+                  This in-depth investigative article by <span className="font-semibold text-foreground">{authorName}</span> is part of the verified VeraLM Human Brain.
                   Access is granted automatically when cited in response to your AI queries, or with a VeraLM Pro Pass.
                 </p>
 

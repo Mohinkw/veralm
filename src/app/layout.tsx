@@ -81,14 +81,14 @@ export const metadata: Metadata = {
     url: siteUrl,
     title: 'VeraLM — Next-Generation Human-Powered AI Model',
     description:
-      'Get verified AI answers grounded in expert-authored Knowledge Vault articles, complete with real citations and fair creator royalties.',
+      'Get verified AI answers grounded in expert-authored Human Brain articles, complete with real citations and fair creator royalties.',
     siteName: 'VeraLM',
     images: [
       {
         url: '/opengraph-image',
         width: 1200,
         height: 630,
-        alt: 'VeraLM - Verified Human-Knowledge AI',
+        alt: 'VeraLM - Verified Human Brain AI',
       },
     ],
   },
@@ -96,7 +96,7 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     title: 'VeraLM — Next-Generation Human-Powered AI Model',
     description:
-      'Get verified AI answers grounded in expert-authored Knowledge Vault articles, complete with real citations and fair creator royalties.',
+      'Get verified AI answers grounded in expert-authored Human Brain articles, complete with real citations and fair creator royalties.',
     images: ['/opengraph-image'],
   },
 };

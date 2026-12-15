@@ -12,7 +12,7 @@ export const metadata = {
 const SECTIONS = [
   {
     title: '1. Acceptance & Universal Account',
-    body: `By accessing or using VeraLM ("Platform"), you agree to these Terms of Service and our Privacy Policy. VeraLM provides a single universal account for AI chat, Knowledge Vault reading, VeraLM Pro, and Creator Studio.`,
+    body: `By accessing or using VeraLM ("Platform"), you agree to these Terms of Service and our Privacy Policy. VeraLM provides a single universal account for AI chat, Human Brain reading, VeraLM Pro, and Creator Studio.`,
   },
   {
     title: '2. Eligibility',
@@ -20,7 +20,7 @@ const SECTIONS = [
   },
   {
     title: '3. AI Transparency & Output Disclaimers (EU AI Act & Global Standards)',
-    body: `In accordance with international AI transparency standards (including the EU AI Act), answers generated in VeraLM Chat are produced by artificial intelligence synthesized from cited Knowledge Vault articles. AI outputs may contain inaccuracies or omissions and are provided for informational purposes only — they do not constitute professional legal, medical, financial, or tax advice. Always verify critical decisions with qualified primary sources.`,
+    body: `In accordance with international AI transparency standards (including the EU AI Act), answers generated in VeraLM Chat are produced by artificial intelligence synthesized from cited Human Brain articles. AI outputs may contain inaccuracies or omissions and are provided for informational purposes only — they do not constitute professional legal, medical, financial, or tax advice. Always verify critical decisions with qualified primary sources.`,
   },
   {
     title: '4. Creator Content & Intellectual Property',

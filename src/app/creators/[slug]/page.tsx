@@ -223,7 +223,7 @@ export default async function PublicCreatorProfilePage({ params }: Props) {
           {/* Knowledge Vault Protection Notice (No Bulk Article Directory) */}
           <section className="bg-card border border-border rounded-2xl p-6 sm:p-8 text-center space-y-4">
             <h2 className="text-xl font-bold">
-              Protected by the VeraLM Knowledge Vault
+              Protected by the VeraLM Human Brain
             </h2>
             <p className="text-sm text-muted-foreground max-w-xl mx-auto">
               To prevent unauthorized scraping and protect creator royalties, individual articles are surfaced directly inside verified AI answers with live citations rather than bulk public directories.

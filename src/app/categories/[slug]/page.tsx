@@ -173,7 +173,7 @@ export default async function CategoryHubPage({ params }: Props) {
               </h2>
               <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 px-3 py-1 rounded-full">
                 <ShieldCheck className="h-3.5 w-3.5" />
-                Protected by VeraLM Knowledge Vault
+                Protected by VeraLM Human Brain
               </span>
             </div>
             <p className="text-sm text-muted-foreground leading-relaxed">

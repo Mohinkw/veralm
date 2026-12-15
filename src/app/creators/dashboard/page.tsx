@@ -277,7 +277,7 @@ export default function CreatorDashboardPage() {
               <div className="flex items-center justify-between">
                 <div>
                   <h2 className="text-lg font-bold">Live Query Attribution Events</h2>
-                  <p className="text-xs text-muted-foreground">Recent user searches citing your verified articles</p>
+                  <p className="text-xs text-muted-foreground">Recent user prompts citing your verified articles</p>
                 </div>
                 <Link href="/creators/analytics" className="text-xs text-primary font-medium hover:underline flex items-center gap-1">
                   View full analytics <ChevronRight className="h-3.5 w-3.5" />
@@ -295,7 +295,7 @@ export default function CreatorDashboardPage() {
                   </div>
                   <h3 className="font-semibold text-base">No citation attribution events yet</h3>
                   <p className="text-xs text-muted-foreground max-w-md mx-auto">
-                    Once your articles are approved in the VeraLM knowledge vault, every time user search queries match and cite your verified insights, you will see real-time attribution and royalty payouts right here.
+                    Once your articles are approved in the VeraLM knowledge vault, every time user prompts match and cite your verified insights, you will see real-time attribution and royalty payouts right here.
                   </p>
                 </div>
               ) : (

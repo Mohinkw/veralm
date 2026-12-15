@@ -118,7 +118,7 @@ export default async function SharedAnswerPage({ params }: Props) {
           <div className="p-6 sm:p-8 rounded-2xl border border-border bg-card shadow-sm">
             {allReferencedWithdrawn ? (
               <p className="text-sm text-muted-foreground">
-                This shared answer is no longer available because the cited Knowledge Vault source(s) were withdrawn by their creator.
+                This shared answer is no longer available because the cited Human Brain source(s) were withdrawn by their creator.
               </p>
             ) : (
               <MarkdownRenderer content={row.answer_text} citations={citations} />

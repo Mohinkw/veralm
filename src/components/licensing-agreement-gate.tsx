@@ -96,7 +96,7 @@ export function LicensingAgreementGate({
               Creator Licensing Agreement Required ({version})
             </h2>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Before publishing articles to the VeraLM Knowledge Vault, please review and accept the current non-exclusive Creator Licensing Agreement.
+              Before publishing articles to the VeraLM Human Brain, please review and accept the current non-exclusive Creator Licensing Agreement.
             </p>
           </div>
 

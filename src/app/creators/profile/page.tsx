@@ -289,7 +289,7 @@ export default function CreatorProfilePage() {
                   placeholder="Describe your domain background, industry experience, or research specialty..."
                   required
                 />
-                <p className="text-xs text-muted-foreground">Appears alongside excerpt citations in search results.</p>
+                <p className="text-xs text-muted-foreground">Appears alongside excerpt citations in AI answers.</p>
               </div>
 
               <div className="space-y-1.5">

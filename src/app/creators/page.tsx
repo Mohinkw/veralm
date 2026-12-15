@@ -153,7 +153,7 @@ export default function CreatorLandingPage() {
         <div className="container mx-auto px-4 max-w-5xl">
           <div className="text-center mb-16">
             <h2 className="text-3xl font-bold tracking-tight mb-3">The Old Web vs. The VeraLM Model</h2>
-            <p className="text-muted-foreground">Why AI search requires a fundamentally new economic model for writers.</p>
+            <p className="text-muted-foreground">Why AI-powered intelligence requires a fundamentally new economic model for writers.</p>
           </div>
 
           <div className="grid md:grid-cols-2 gap-8 mb-16">
@@ -165,7 +165,7 @@ export default function CreatorLandingPage() {
               <ul className="space-y-4 text-sm text-muted-foreground">
                 <li className="flex items-start gap-3">
                   <span className="text-destructive font-bold text-base">✕</span>
-                  <span>AI search synthesizes answers directly; readers never visit your site.</span>
+                  <span>AI assistants synthesize answers directly; readers never visit your site.</span>
                 </li>
                 <li className="flex items-start gap-3">
                   <span className="text-destructive font-bold text-base">✕</span>
@@ -182,7 +182,7 @@ export default function CreatorLandingPage() {
               <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-primary/10 text-primary mb-4 inline-block">
                 The VeraLM Solution
               </span>
-              <h3 className="text-xl font-bold mb-3">Verified Knowledge Vault</h3>
+              <h3 className="text-xl font-bold mb-3">Verified Human Brain</h3>
               <ul className="space-y-4 text-sm text-foreground/90">
                 <li className="flex items-start gap-3">
                   <CheckCircle2 className="h-5 w-5 text-emerald-500 shrink-0 mt-0.5" />
@@ -371,7 +371,7 @@ export default function CreatorLandingPage() {
 
       {/* Footer */}
       <footer className="py-8 text-center text-xs text-muted-foreground border-t border-border">
-        © 2026 VeraLM Inc. AI-Powered Verified Content Publishing & Knowledge Search Platform.
+        © 2026 VeraLM Inc. Human-Powered Verified AI & Human Brain Platform.
       </footer>
     </div>
   );

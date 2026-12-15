@@ -463,7 +463,7 @@ export default function AIChatPage() {
         { id: asstId, role: 'assistant', content: '', sourcesOpen: false },
       ]);
       setLoading(true);
-      setStreamStatus(deepMode ? 'Running deep hybrid search...' : 'Searching verified Knowledge Vault...');
+      setStreamStatus(deepMode ? 'Synthesizing from the Human Brain...' : 'Consulting verified Human Brain...');
 
       try {
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -482,7 +482,7 @@ export default function AIChatPage() {
         }
 
         const cat = categoryOverride !== undefined ? categoryOverride : activeCategory;
-        const res = await fetch('/api/search?stream=1', {
+        const res = await fetch('/api/chat?stream=1', {
           method: 'POST',
           headers,
           body: JSON.stringify({
@@ -685,7 +685,7 @@ export default function AIChatPage() {
     setMessages(prev => prev.map(m => (m.id === msgId ? { ...m, feedback: rating } : m)));
     if (!queryId || !feedbackToken) return;
     try {
-      await fetch('/api/search/feedback', {
+      await fetch('/api/chat/feedback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -809,7 +809,7 @@ export default function AIChatPage() {
             className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
           >
             <Compass className="h-4 w-4" />
-            <span>Knowledge Vault</span>
+            <span>Human Brain</span>
           </Link>
           <Link
             href="/about"
@@ -1392,7 +1392,7 @@ export default function AIChatPage() {
                                   >
                                     <span className="flex items-center gap-2 text-foreground">
                                       <BookOpen className="h-3.5 w-3.5 text-primary" />
-                                      {msg.response.articles_used.length} Verified Knowledge Source
+                                      {msg.response.articles_used.length} Verified Human Brain Source
                                       {msg.response.articles_used.length !== 1 ? 's' : ''}
                                       <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
                                         Human-Powered · Authors Paid

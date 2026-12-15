@@ -6,7 +6,7 @@ import { VeraLMLogo } from '@/components/veralm-logo';
 
 const LOADING_MESSAGES = [
   {
-    text: 'Searching original articles authored by verified human experts...',
+    text: 'Consulting original articles authored by verified human experts...',
     icon: BookOpen,
   },
   {

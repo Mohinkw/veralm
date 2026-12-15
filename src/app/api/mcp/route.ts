@@ -4,13 +4,13 @@ import { db } from '@/db/client';
 import { categories } from '@/db/schema';
 import { authenticateAndMeterApiKey } from '@/lib/api-key-auth';
 import { recordQueryAndAttribution } from '@/lib/services/attribution';
-import { searchKnowledgeBase } from '@/lib/services/search';
+import { searchKnowledgeBase } from '@/lib/services/knowledge';
 
 const MCP_TOOLS = [
   {
     name: 'query_verified_knowledge',
     description:
-      'Search VeraLM verified, expert-authored Knowledge Vault articles and return grounded passages with author attribution.',
+      'Query VeraLM verified, expert-authored Human Brain articles and return grounded passages with author attribution.',
     inputSchema: {
       type: 'object',
       properties: {

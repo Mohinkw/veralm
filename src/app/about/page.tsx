@@ -57,7 +57,7 @@ export default function AboutPage() {
                 <Lock className="h-6 w-6" />
               </div>
               <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">Pillar 2</span>
-              <h3 className="text-xl font-bold mt-1 mb-3">Private Knowledge Vault</h3>
+              <h3 className="text-xl font-bold mt-1 mb-3">Private Human Brain</h3>
               <p className="text-sm text-muted-foreground leading-relaxed mb-6">
                 Approved articles are stored in an encrypted vault. High-dimensional vector embeddings allow our RAG engine to semantically retrieve verified knowledge chunks without exposing raw texts to scrapers.
               </p>
@@ -178,17 +178,17 @@ export default function AboutPage() {
         <div className="container mx-auto px-4 max-w-4xl">
           <div className="text-center mb-12">
             <h2 className="text-3xl font-bold tracking-tight mb-3">Frequently Asked Questions</h2>
-            <p className="text-muted-foreground">Everything you need to know about publishing and searching on VeraLM.</p>
+            <p className="text-muted-foreground">Everything you need to know about publishing and asking on VeraLM.</p>
           </div>
 
           <div className="space-y-4">
             {[
               {
                 q: "How does VeraLM protect my article from unauthorized copying?",
-                a: "Public search visitors and unauthenticated crawlers see only metadata and short verified excerpts. Full article bodies are protected behind temporary Citation Passes for cited answers or active VeraLM Pro memberships."
+                a: "Public visitors and unauthenticated crawlers see only metadata and short verified excerpts. Full article bodies are protected behind temporary Citation Passes for cited answers or active VeraLM Pro memberships."
               },
               {
-                q: "What types of articles qualify for the knowledge vault?",
+                q: "What types of articles qualify for the Human Brain?",
                 a: "We accept in-depth, authoritative guides, technical tutorials, expert analyses, and original research. Submissions must pass originality, AI-probability, and informational-depth checks (at least 70% composite quality score)."
               },
               {
@@ -196,7 +196,7 @@ export default function AboutPage() {
                 a: "Yes. VeraLM operates under a non-exclusive AI model and grounding license — you retain 100% copyright ownership and remain free to publish the same or updated work on your personal blog, Substack, or elsewhere."
               },
               {
-                q: "How are citations determined in search answers?",
+                q: "How are citations determined in AI answers?",
                 a: "When a user asks a query, our vector similarity engine retrieves top matching article passages. The LLM synthesizes an answer citing source IDs [1], [2], etc. Each cited passage logs an attribution event that counts toward the author's monthly earnings share."
               }
             ].map((faq, i) => (

@@ -12,11 +12,11 @@ export const metadata = {
 const SECTIONS = [
   {
     title: '1. Scope & Data Controller',
-    body: `This Privacy Policy explains how VeraLM Inc. ("VeraLM", "we", "us") collects, uses, stores, and protects personal data when you use veralm.com, our AI chat assistant, Knowledge Vault, Creator Studio, and VeraLM Pro subscriptions. This policy is designed to comply with the EU General Data Protection Regulation (GDPR), the UK GDPR and Data Protection Act 2018, the California Consumer Privacy Act as amended by the CPRA (CCPA/CPRA), and other applicable international privacy frameworks.`,
+    body: `This Privacy Policy explains how VeraLM Inc. ("VeraLM", "we", "us") collects, uses, stores, and protects personal data when you use veralm.com, our AI chat assistant, Human Brain, Creator Studio, and VeraLM Pro subscriptions. This policy is designed to comply with the EU General Data Protection Regulation (GDPR), the UK GDPR and Data Protection Act 2018, the California Consumer Privacy Act as amended by the CPRA (CCPA/CPRA), and other applicable international privacy frameworks.`,
   },
   {
     title: '2. Information We Collect',
-    body: `We collect: (a) Account Data — name, email address, authentication tokens, and role/subscription status; (b) Creator & Payout Data — professional bio, domain categories, submitted articles, tax residency status (W-9/W-8BEN), and payout method identifiers (such as Stripe Connect, Payoneer, Wise, PayPal, bank wire, or wallet addresses); (c) AI Chat & Usage Data — search queries, conversation context, article ratings, page views, and approximate country-level region headers; (d) Technical, Security & Legal Audit Data — browser type, device viewport, error logs, and IP addresses logged strictly for rate-limiting, API-key security, audit trails, and creator licensing agreement acceptance.`,
+    body: `We collect: (a) Account Data — name, email address, authentication tokens, and role/subscription status; (b) Creator & Payout Data — professional bio, domain categories, submitted articles, tax residency status (W-9/W-8BEN), and payout method identifiers (such as Stripe Connect, Payoneer, Wise, PayPal, bank wire, or wallet addresses); (c) AI Chat & Usage Data — chat prompts, conversation context, article ratings, page views, and approximate country-level region headers; (d) Technical, Security & Legal Audit Data — browser type, device viewport, error logs, and IP addresses logged strictly for rate-limiting, API-key security, audit trails, and creator licensing agreement acceptance.`,
   },
   {
     title: '3. How We Use Your Data & Lawful Bases (EU/UK GDPR)',
@@ -24,7 +24,7 @@ const SECTIONS = [
   },
   {
     title: '4. AI Processing & Zero-Sale Commitment',
-    body: `Your chat queries are processed via server-side API calls to synthesize grounded answers from our Knowledge Vault and to attribute royalties to cited creators. We do not sell your personal information or chat history to data brokers. API inference providers used by VeraLM are configured under commercial API terms that do not use your private queries to train public foundation models.`,
+    body: `Your chat queries are processed via server-side API calls to synthesize grounded answers from our Human Brain and to attribute royalties to cited creators. We do not sell your personal information or chat history to data brokers. API inference providers used by VeraLM are configured under commercial API terms that do not use your private queries to train public foundation models.`,
   },
   {
     title: '5. Service Providers & Sub-Processors',
@@ -40,7 +40,7 @@ const SECTIONS = [
   },
   {
     title: '8. Data Retention',
-    body: `Account records are kept while your account remains active. Search attribution events are retained for up to 24 months to support royalty auditing and financial reconciliation, after which they are anonymized or deleted. Financial and tax records are retained for 7 years as required by law.`,
+    body: `Account records are kept while your account remains active. Citation attribution events are retained for up to 24 months to support royalty auditing and financial reconciliation, after which they are anonymized or deleted. Financial and tax records are retained for 7 years as required by law.`,
   },
   {
     title: '9. Your Privacy Rights (EU/UK GDPR, US State Laws & Global)',

@@ -6,7 +6,7 @@ import { BLOG_POSTS as posts } from '@/lib/blog-posts';
 export const metadata = {
   title: 'VeraLM Blog — Next-Generation Human-Powered AI & Creator Economy',
   description:
-    'Insights on Next-Generation Human-Powered AI, zero-hallucination RAG search, clickable AI citations, and how domain experts earn 90% royalties.',
+    'Insights on Next-Generation Human-Powered AI, zero-hallucination RAG answers, clickable AI citations, and how domain experts earn 90% royalties.',
   alternates: { canonical: '/blog' },
 };
 

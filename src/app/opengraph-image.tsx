@@ -45,15 +45,15 @@ export default function OpenGraphImage() {
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', maxWidth: '980px' }}>
           <div style={{ fontSize: '56px', fontWeight: 800, lineHeight: 1.12, letterSpacing: '-0.03em' }}>
-            Verified Human-Knowledge AI with Real Citations
+            Verified Human Brain AI with Real Citations
           </div>
           <div style={{ fontSize: '26px', color: '#a1a1aa', lineHeight: 1.4 }}>
-            Grounded in expert-authored Knowledge Vault articles that pay up to 90% net royalties to human creators.
+            Grounded in expert-authored Human Brain articles that pay up to 90% net royalties to human creators.
           </div>
         </div>
 
         <div style={{ display: 'flex', gap: '28px', fontSize: '20px', color: '#818cf8', fontWeight: 600 }}>
-          <span>Knowledge Vault</span>
+          <span>Human Brain</span>
           <span>•</span>
           <span>Inline Citations</span>
           <span>•</span>

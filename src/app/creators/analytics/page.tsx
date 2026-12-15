@@ -178,7 +178,7 @@ export default function CreatorAnalyticsPage() {
 
           {/* Detailed Question Citation Breakdown */}
           <div className="space-y-4">
-            <h2 className="text-lg font-bold">Top Search Queries Attributing Your Content</h2>
+            <h2 className="text-lg font-bold">Top User Prompts Attributing Your Content</h2>
 
             {totalCitations === 0 ? (
               <div className="p-12 rounded-xl border border-dashed border-border text-center bg-card/50 space-y-3">

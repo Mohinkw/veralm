@@ -12,7 +12,7 @@ export const metadata = {
 const SECTIONS = [
   {
     title: '1. Grant of Non-Exclusive License',
-    body: `By submitting an article to VeraLM, you grant VeraLM Inc. a non-exclusive, worldwide, royalty-bearing license to: (a) store your article in our private Knowledge Vault; (b) generate and store vector embeddings for semantic retrieval; (c) retrieve and cite excerpts in AI-generated answers; and (d) display your author name, profile, and article preview alongside citations.`,
+    body: `By submitting an article to VeraLM, you grant VeraLM Inc. a non-exclusive, worldwide, royalty-bearing license to: (a) store your article in our private Human Brain; (b) generate and store vector embeddings for semantic retrieval; (c) retrieve and cite excerpts in AI-generated answers; and (d) display your author name, profile, and article preview alongside citations.`,
   },
   {
     title: '2. You Keep Full Ownership & Can Publish Elsewhere',
@@ -24,7 +24,7 @@ const SECTIONS = [
   },
   {
     title: '4. Anti-Scraping & Vault Protection',
-    body: `Full article bodies are stored in our private Knowledge Vault and protected against unauthorized third-party LLM training crawlers. Unauthenticated visitors and free-tier users see only a limited preview unless signed in as a VeraLM Pro member or authorized user.`,
+    body: `Full article bodies are stored in our private Human Brain and protected against unauthorized third-party LLM training crawlers. Unauthenticated visitors and free-tier users see only a limited preview unless signed in as a VeraLM Pro member or authorized user.`,
   },
   {
     title: '5. Freshness & 12-Month Review Cycle',
@@ -32,7 +32,7 @@ const SECTIONS = [
   },
   {
     title: '6. Content Withdrawal (48-Hour Takedown)',
-    body: `You may unpublish or withdraw your article at any time from Creator Studio. Withdrawal removes the article from new AI retrieval and search results within 48 hours. Historical attribution records are preserved strictly for financial audit and royalty accounting.`,
+    body: `You may unpublish or withdraw your article at any time from Creator Studio. Withdrawal removes the article from new AI retrieval and grounded answers within 48 hours. Historical attribution records are preserved strictly for financial audit and royalty accounting.`,
   },
   {
     title: '7. Global Payouts & Tax Compliance',

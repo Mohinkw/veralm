@@ -8,7 +8,7 @@
 
 import { GoogleGenerativeAI } from "@google/generative-ai";
 
-const DEFAULT_GEMINI_MODEL = process.env.GOOGLE_AI_MODEL || "gemini-2.5-flash-lite";
+const DEFAULT_GEMINI_MODEL = process.env.GOOGLE_AI_MODEL || "gemini-3.1-flash-lite";
 const GEMINI_EMBED_MODEL = process.env.GOOGLE_EMBEDDING_MODEL || "gemini-embedding-001";
 const EMBEDDING_DIMENSIONS = 1536;
 
@@ -21,10 +21,11 @@ const OPENAI_CHAT_MODEL = process.env.OPENAI_CHAT_MODEL || "gpt-4o-mini";
 // Prioritized list of active Gemini models to try per key before rotating
 const GEMINI_CANDIDATES = Array.from(
   new Set([
+    "gemini-3.1-flash-lite",
+    "gemini-3.5-flash-lite",
     DEFAULT_GEMINI_MODEL,
     "gemini-flash-lite-latest",
     "gemini-2.5-flash-lite",
-    "gemini-2.5-flash",
   ])
 );
 
