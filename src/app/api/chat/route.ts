@@ -22,6 +22,8 @@ import {
 } from '@/lib/services/knowledge';
 import type { SearchApiResponse, SearchVaultRow } from '@/types';
 
+export const maxDuration = 60;
+
 async function recordSearchAttribution(params: {
   sessionId: string;
   userId: string | null;

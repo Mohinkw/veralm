@@ -464,6 +464,7 @@ export default function AIChatPage() {
       setLoading(true);
       setStreamStatus(deepMode ? 'Synthesizing from the Human Brain...' : 'Consulting verified Human Brain...');
 
+      let finalText = '';
       try {
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
         let accessToken: string | undefined;
@@ -496,7 +497,6 @@ export default function AIChatPage() {
 
         const contentType = res.headers.get('content-type') || '';
         let finalPayload: SearchResponse | undefined;
-        let finalText = '';
 
         if (contentType.includes('text/event-stream') && res.body) {
           const reader = res.body.getReader();
@@ -593,10 +593,42 @@ export default function AIChatPage() {
           }).catch(() => null);
         }
       } catch (err: any) {
+        // Retry once via non-streaming JSON if the SSE stream dropped before producing text
+        const msg = String(err?.message || '');
+        if (!finalText && /network|failed to fetch|load failed|aborted|stream/i.test(msg)) {
+          try {
+            const cat = categoryOverride !== undefined ? categoryOverride : activeCategory;
+            const fallbackRes = await fetch('/api/chat', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                query: queryText.trim(),
+                session_id: sessionId,
+                history: priorHistory,
+                deep_mode: deepMode,
+                stream: false,
+                ...(cat ? { category: cat } : {}),
+              }),
+            });
+            const fallbackData = await fallbackRes.json();
+            if (fallbackRes.ok && fallbackData?.answer) {
+              setMessages(prev =>
+                prev.map(m =>
+                  m.id === asstId
+                    ? { ...m, content: fallbackData.answer, response: fallbackData, error: undefined }
+                    : m
+                )
+              );
+              return;
+            }
+          } catch {
+            // fall through to error state
+          }
+        }
         setMessages(prev =>
           prev.map(m =>
             m.id === asstId
-              ? { ...m, error: err?.message || 'Something went wrong while generating response.' }
+              ? { ...m, error: msg || 'Something went wrong while generating response.' }
               : m
           )
         );

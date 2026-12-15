@@ -317,7 +317,16 @@ export async function searchKnowledgeBase(
     }
   })();
 
-  const [denseRows, sparseRows] = await Promise.all([densePromise, sparsePromise]);
+  const withTimeout = <T,>(promise: Promise<T>, fallback: T, ms = 6000): Promise<T> =>
+    Promise.race([
+      promise,
+      new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms)),
+    ]);
+
+  const [denseRows, sparseRows] = await Promise.all([
+    withTimeout(densePromise, [] as SearchVaultRow[], 6000),
+    withTimeout(sparsePromise, [] as SearchVaultRow[], 6000),
+  ]);
 
   let vaultResults: SearchVaultRow[] = [];
   let vaultSource: 'hybrid-rrf' | 'pgvector' | 'pg-fts' | 'demo-vault' | 'none' = 'none';
