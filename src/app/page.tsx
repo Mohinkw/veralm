@@ -9,7 +9,6 @@ import {
   Sparkles,
   BookOpen,
   Users,
-  Compass,
   Plus,
   ArrowUp,
   Mic,
@@ -804,13 +803,6 @@ export default function AIChatPage() {
 
         {/* Navigation list */}
         <nav className="px-2 space-y-0.5 shrink-0">
-          <Link
-            href="/categories"
-            className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
-          >
-            <Compass className="h-4 w-4" />
-            <span>Human Brain</span>
-          </Link>
           <Link
             href="/about"
             className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
