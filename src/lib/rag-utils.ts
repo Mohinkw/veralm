@@ -188,9 +188,22 @@ export function fuseHybridResultsRRF<T extends { article_id: string }>(
 /**
  * Extracts 1-based citation numbers actually referenced in the synthesized answer (`[1]`, `[2]`).
  */
+export function normalizeBracketCitations(text: string): string {
+  return text.replace(/\[(\d{1,2}(?:\s*,\s*\d{1,2})+)\]/g, (_m, inner: string) =>
+    inner
+      .split(',')
+      .map((n) => `[${n.trim()}]`)
+      .join(' ')
+  );
+}
+
+/**
+ * Extracts 1-based [n] inline citation indices that appear in the answer and fall within 1..totalSources.
+ */
 export function extractCitedIndices(answer: string, totalSources: number): Set<number> {
+  const normalized = normalizeBracketCitations(answer);
   const cited = new Set<number>();
-  const matches = answer.matchAll(/\[(\d{1,2})\]/g);
+  const matches = normalized.matchAll(/\[(\d{1,2})\]/g);
   for (const m of matches) {
     const idx = Number(m[1]);
     if (idx >= 1 && idx <= totalSources) {
@@ -225,6 +238,7 @@ export function isConversationalOrMetaQuery(query: string): boolean {
     /^(?:hi|hello|hey)?\s*(?:who|which\s+company)\s+(?:made|built|created|trained)\s+you$/,
     /^(?:hi|hello|hey)?\s*how\s+do\s+you\s+work$/,
     /^(?:hi|hello|hey)?\s*what\s+can\s+you\s+do$/,
+    /^(?:hi|hello|hey)?\s*(?:can|could|do)\s+you\s+(?:write|generate|create|make|code|program|help\s+with)\s+(?:code|codes|scripts?|programs?|apps?|websites?)$/,
   ];
   return identityPatterns.some((re) => re.test(clean));
 }
@@ -315,11 +329,12 @@ export function filterAndRenumberCitedSources<T>(
   answer: string,
   rows: T[]
 ): { answer: string; rows: T[] } {
+  const normalizedAnswer = normalizeBracketCitations(answer);
   if (!rows.length) {
-    return { answer: answer.replace(/\[(\d{1,2})\]/g, '').replace(/[ \t]{2,}/g, ' ').trim(), rows: [] };
+    return { answer: normalizedAnswer.replace(/\[(\d{1,2})\]/g, '').replace(/[ \t]{2,}/g, ' ').trim(), rows: [] };
   }
-  const sentences = answer.split(/(?<=[.!?])\s+|\n+/);
-  const rawCitedSet = extractCitedIndices(answer, rows.length);
+  const sentences = normalizedAnswer.split(/(?<=[.!?])\s+|\n+/);
+  const rawCitedSet = extractCitedIndices(normalizedAnswer, rows.length);
   const verifiedCited = new Set<number>();
   for (const idx of rawCitedSet) {
     if (hasLexicalCitationSupport(idx, sentences, rows[idx - 1] as SupportAwareRow | undefined)) {
@@ -338,8 +353,8 @@ export function filterAndRenumberCitedSources<T>(
       return false;
     });
 
-  if (verifiedCited.size === 0 || (INSUFFICIENT_SOURCES_RE.test(answer) && !hasSubstantiveCitedSentence)) {
-    const cleaned = answer.replace(/\[(\d{1,2})\]/g, '').replace(/[ \t]{2,}/g, ' ').trim();
+  if (verifiedCited.size === 0 || (INSUFFICIENT_SOURCES_RE.test(normalizedAnswer) && !hasSubstantiveCitedSentence)) {
+    const cleaned = normalizedAnswer.replace(/\[(\d{1,2})\]/g, '').replace(/[ \t]{2,}/g, ' ').trim();
     return { answer: cleaned, rows: [] };
   }
 
@@ -351,7 +366,7 @@ export function filterAndRenumberCitedSources<T>(
     keptRows.push(rows[oldIdx - 1]);
   });
 
-  const renumbered = answer
+  const renumbered = normalizedAnswer
     .replace(/\[(\d{1,2})\]/g, (_full, numStr) => {
       const mapped = oldToNew.get(Number(numStr));
       return mapped ? `[${mapped}]` : '';
