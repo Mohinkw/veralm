@@ -1,13 +1,13 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import Link from 'next/link';
 import ReactMarkdown from 'react-markdown';
 import 'katex/dist/katex.min.css';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
-import { BookOpen, ExternalLink, ShieldCheck } from 'lucide-react';
+import { BookOpen, Check, Copy, ExternalLink, ShieldCheck } from 'lucide-react';
 import { chunkTextWithMeta, prepareMarkdownWithMath } from '@/lib/rag-utils';
 import { cn, sanitizeHttpUrl } from '@/lib/utils';
 import type { SearchCitation } from '@/types';
@@ -17,6 +17,53 @@ interface MarkdownRendererProps {
   className?: string;
   citations?: SearchCitation[];
   passageAnchors?: boolean;
+}
+
+function CodeBlock({ children }: { children: React.ReactNode }) {
+  const preRef = useRef<HTMLPreElement>(null);
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    const text = preRef.current?.textContent ?? '';
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard API unavailable
+    }
+  };
+
+  return (
+    <div className="relative group my-3 rounded-xl overflow-hidden border border-border bg-muted/60">
+      <button
+        type="button"
+        onClick={handleCopy}
+        aria-label={copied ? 'Copied' : 'Copy content'}
+        title={copied ? 'Copied' : 'Copy'}
+        className="absolute top-2 right-2 z-10 inline-flex items-center gap-1 rounded-lg border border-border/80 bg-background/90 px-2 py-1 text-[11px] font-medium text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:bg-accent hover:text-foreground"
+      >
+        {copied ? (
+          <>
+            <Check className="h-3.5 w-3.5 text-emerald-500" />
+            <span className="text-emerald-600 dark:text-emerald-400">Copied</span>
+          </>
+        ) : (
+          <>
+            <Copy className="h-3.5 w-3.5" />
+            <span>Copy</span>
+          </>
+        )}
+      </button>
+      <pre
+        ref={preRef}
+        className="p-4 pr-20 overflow-x-auto text-xs font-mono text-foreground leading-relaxed"
+      >
+        {children}
+      </pre>
+    </div>
+  );
 }
 
 function CitationPill({ citation, num }: { citation: SearchCitation; num: number }) {
@@ -185,13 +232,7 @@ export function MarkdownRenderer({
               {renderInlineCitations(children, citations)}
             </blockquote>
           ),
-          pre: ({ children }) => (
-            <div className="relative my-3 rounded-xl overflow-hidden border border-border bg-muted/60">
-              <pre className="p-4 overflow-x-auto text-xs font-mono text-foreground leading-relaxed">
-                {children}
-              </pre>
-            </div>
-          ),
+          pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
           code: ({ className: codeClassName, children, ...props }: React.HTMLAttributes<HTMLElement>) => {
             const rawText = String(children ?? '');
             const isBlock = Boolean(codeClassName) || rawText.includes('\n');
