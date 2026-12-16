@@ -1,11 +1,11 @@
 import { MetadataRoute } from 'next';
-import { eq } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, or, sql } from 'drizzle-orm';
 import { db } from '@/db/client';
-import { categories } from '@/db/schema';
+import { articles, categories, creatorProfiles } from '@/db/schema';
 import { BLOG_POSTS } from '@/lib/blog-posts';
 import { getSiteUrl } from '@/lib/utils';
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 3600;
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const baseUrl = getSiteUrl();
@@ -34,10 +34,36 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   }));
 
   try {
-    const activeCategories = await db
-      .select({ slug: categories.slug })
-      .from(categories)
-      .where(eq(categories.isActive, true));
+    const [activeCategories, activeCreators, approvedArticles] = await Promise.all([
+      db
+        .select({ slug: categories.slug })
+        .from(categories)
+        .where(eq(categories.isActive, true)),
+      db
+        .select({ slug: creatorProfiles.slug, updatedAt: creatorProfiles.updatedAt })
+        .from(creatorProfiles)
+        .where(eq(creatorProfiles.isActive, true))
+        .limit(2000),
+      db
+        .select({
+          slug: articles.slug,
+          updatedAt: articles.updatedAt,
+          approvedAt: articles.approvedAt,
+        })
+        .from(articles)
+        .leftJoin(creatorProfiles, eq(articles.creatorId, creatorProfiles.id))
+        .where(
+          and(
+            eq(articles.status, 'approved'),
+            eq(articles.licensingStatus, 'active'),
+            or(isNull(articles.withdrawalEffectiveAt), gt(articles.withdrawalEffectiveAt, sql`NOW()`)),
+            or(isNull(articles.expiresAt), gt(articles.expiresAt, sql`NOW()`)),
+            or(isNull(creatorProfiles.isActive), eq(creatorProfiles.isActive, true))
+          )
+        )
+        .orderBy(desc(articles.approvedAt))
+        .limit(45000),
+    ]);
 
     const categoryEntries: MetadataRoute.Sitemap = activeCategories.map((c) => ({
       url: `${baseUrl}/categories/${c.slug}`,
@@ -46,7 +72,25 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 0.8,
     }));
 
-    return [...staticRoutes, ...blogEntries, ...categoryEntries];
+    const creatorEntries: MetadataRoute.Sitemap = activeCreators
+      .filter((c) => Boolean(c.slug))
+      .map((c) => ({
+        url: `${baseUrl}/creators/${c.slug}`,
+        lastModified: c.updatedAt ?? now,
+        changeFrequency: 'weekly',
+        priority: 0.7,
+      }));
+
+    const articleEntries: MetadataRoute.Sitemap = approvedArticles
+      .filter((a) => Boolean(a.slug))
+      .map((a) => ({
+        url: `${baseUrl}/articles/${a.slug}`,
+        lastModified: a.updatedAt ?? a.approvedAt ?? now,
+        changeFrequency: 'monthly',
+        priority: 0.75,
+      }));
+
+    return [...staticRoutes, ...blogEntries, ...categoryEntries, ...creatorEntries, ...articleEntries];
   } catch {
     return [...staticRoutes, ...blogEntries];
   }

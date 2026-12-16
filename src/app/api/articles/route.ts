@@ -6,7 +6,7 @@ import { generateSlug } from '@/lib/utils';
 import { processArticleEmbeddings } from '@/lib/ai';
 import { executeRawSQL } from '@/db/client';
 import { auditArticleSubmission } from '@/lib/ai-detector';
-import { isRateLimited } from '@/lib/rate-limit';
+import { getRateLimitKey, isRateLimited } from '@/lib/rate-limit';
 import { createArticleSchema, parseWithSchema } from '@/lib/validation/schemas';
 
 async function ensureUniqueSlug(baseSlug: string): Promise<string> {
@@ -227,6 +227,13 @@ export async function POST(request: NextRequest) {
 }
 
 export async function GET(request: NextRequest) {
+  if (await isRateLimited(`articles-list:${getRateLimitKey(request)}`, 60)) {
+    return NextResponse.json(
+      { error: 'Too many requests. Please wait a moment and try again.' },
+      { status: 429 }
+    );
+  }
+
   try {
     const { searchParams } = new URL(request.url);
     const category = searchParams.get('category');
@@ -246,6 +253,8 @@ export async function GET(request: NextRequest) {
       LEFT JOIN creator_profiles cp ON a.creator_id = cp.id
       WHERE a.status = 'approved'
         AND a.licensing_status = 'active'
+        AND (a.withdrawal_effective_at IS NULL OR a.withdrawal_effective_at > NOW())
+        AND (a.expires_at IS NULL OR a.expires_at > NOW())
         AND (cp.is_active IS NULL OR cp.is_active = true)
     `;
 

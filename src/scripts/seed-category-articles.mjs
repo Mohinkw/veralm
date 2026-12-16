@@ -45,18 +45,22 @@ const FILTER_CATEGORIES = argVal('--categories', null)
 const WORKER_ID = argVal('--worker-id', null);
 const WORKER_TRACKER_PATH = WORKER_ID ? path.join(TRACKERS_DIR, `${WORKER_ID}.json`) : TRACKER_PATH;
 const KEY_OFFSET = Math.max(0, Number(argVal('--key-offset', '0')) || 0);
+const REGEN_FILE = argVal('--regen-file', null);
+const CLI_GEMINI_KEYS = argVal('--gemini-keys', null);
 
 function qidFor(q) {
   const norm = q.trim().toLowerCase().replace(/\s+/g, ' ').replace(/[?.!,;:]+$/, '').trim();
   return crypto.createHash('sha256').update(norm).digest('hex').slice(0, 12);
 }
 
-function loadAllTrackedIds() {
+function loadAllTrackedIds(onlyPrefix = null) {
   const seen = new Set();
-  const files = [TRACKER_PATH];
+  const files = onlyPrefix ? [] : [TRACKER_PATH];
   if (fs.existsSync(TRACKERS_DIR)) {
     for (const f of fs.readdirSync(TRACKERS_DIR)) {
-      if (f.endsWith('.json')) files.push(path.join(TRACKERS_DIR, f));
+      if (f.endsWith('.json') && (!onlyPrefix || f.startsWith(onlyPrefix))) {
+        files.push(path.join(TRACKERS_DIR, f));
+      }
     }
   }
   for (const fp of files) {
@@ -91,15 +95,18 @@ function saveTracker(tracker) {
 
 function getGeminiKeys() {
   const out = [];
-  for (const s of [
-    process.env.GEMINI_API_KEYS,
-    process.env.GOOGLE_AI_API_KEY,
-    process.env.GEMINI_API_KEY,
-    process.env.GEMINI_API_KEY_1,
-    process.env.GEMINI_API_KEY_2,
-    process.env.GEMINI_API_KEY_3,
-    process.env.GEMINI_API_KEY_4,
-  ]) {
+  const sources = CLI_GEMINI_KEYS
+    ? [CLI_GEMINI_KEYS]
+    : [
+        process.env.GEMINI_API_KEYS,
+        process.env.GOOGLE_AI_API_KEY,
+        process.env.GEMINI_API_KEY,
+        process.env.GEMINI_API_KEY_1,
+        process.env.GEMINI_API_KEY_2,
+        process.env.GEMINI_API_KEY_3,
+        process.env.GEMINI_API_KEY_4,
+      ];
+  for (const s of sources) {
     if (!s) continue;
     for (const p of s.split(/[,\n\r]+/).map((x) => x.trim()).filter(Boolean)) {
       if (!p.includes('placeholder') && !out.includes(p)) out.push(p);
@@ -187,8 +194,8 @@ async function callGemini(prompt, modelsOverride = null, maxOutputTokens = 8192,
       }
     }
     if (sawTransient) {
-      console.warn(`[Backoff][${WORKER_ID || 'main'}] Rate-limit or network timeout; sleeping 180s before retry...`);
-      await new Promise((r) => setTimeout(r, 180_000));
+      console.warn(`[Backoff][${WORKER_ID || 'main'}] Rate-limit or network timeout; sleeping 45s before retry...`);
+      await new Promise((r) => setTimeout(r, 45_000));
     } else {
       break;
     }
@@ -557,7 +564,7 @@ function slugify(t) {
   return `${base}-${crypto.randomBytes(3).toString('hex')}`;
 }
 
-async function publishOneDraft(pool, d, cur) {
+async function publishOneDraft(pool, d, cur, oldArticleId = null) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -581,34 +588,76 @@ async function publishOneDraft(pool, d, cur) {
     );
     const agreementId = laRes.rows[0]?.id || null;
 
-    const aRes = await client.query(
-      `INSERT INTO articles (creator_id, category_id, title, slug, excerpt, content, status, licensing_status, licensing_agreement_id, approved_at, composite_quality_score, word_count, tags, source_links, references_json)
-       VALUES ($1, $2, $3, $4, $5, $6, 'approved', 'active', $7, NOW(), $8, $9, $10, $11, $12)
-       ON CONFLICT (slug) DO NOTHING
-       RETURNING id`,
-      [
-        cRes.rows[0].id,
-        catRes.rows[0].id,
-        d.seoTitle || d.title,
-        d.slug,
-        d.metaDescription || d.content.slice(0, 220),
-        d.content,
-        agreementId,
-        d.qualityScore || 85,
-        d.wordCount,
-        Array.isArray(d.searchTerms) ? d.searchTerms : [],
-        JSON.stringify((d.localResearchSources || d.references || []).map((r) => r.url).filter(Boolean)),
-        JSON.stringify(d.localResearchSources || d.references || []),
-      ]
-    );
-    const articleId = aRes.rows[0]?.id;
+    let articleId = null;
+    let articleVersion = 1;
+    if (oldArticleId) {
+      const updRes = await client.query(
+        `UPDATE articles
+         SET creator_id = $1, category_id = $2, title = $3, slug = $4, excerpt = $5, content = $6,
+             status = 'approved', licensing_status = 'active', licensing_agreement_id = $7,
+             approved_at = NOW(), composite_quality_score = $8, word_count = $9, tags = $10,
+             source_links = $11, references_json = $12, updated_at = NOW()
+         WHERE id = $13
+         RETURNING id, version_number`,
+        [
+          cRes.rows[0].id,
+          catRes.rows[0].id,
+          d.seoTitle || d.title,
+          d.slug,
+          d.metaDescription || d.content.slice(0, 220),
+          d.content,
+          agreementId,
+          d.qualityScore || 85,
+          d.wordCount,
+          Array.isArray(d.searchTerms) ? d.searchTerms : [],
+          JSON.stringify((d.localResearchSources || d.references || []).map((r) => r.url).filter(Boolean)),
+          JSON.stringify(d.localResearchSources || d.references || []),
+          oldArticleId,
+        ]
+      );
+      articleId = updRes.rows[0]?.id || null;
+      articleVersion = Number(updRes.rows[0]?.version_number || 1);
+      if (articleId) {
+        await client.query(`DELETE FROM article_embeddings WHERE article_id = $1`, [articleId]);
+        // Keep Supabase free-tier storage lean by pruning automated pre-launch regen snapshots
+        await client.query(`DELETE FROM article_versions WHERE article_id = $1`, [articleId]);
+      }
+    }
+
+    if (!articleId) {
+      const aRes = await client.query(
+        `INSERT INTO articles (creator_id, category_id, title, slug, excerpt, content, status, licensing_status, licensing_agreement_id, approved_at, composite_quality_score, word_count, tags, source_links, references_json)
+         VALUES ($1, $2, $3, $4, $5, $6, 'approved', 'active', $7, NOW(), $8, $9, $10, $11, $12)
+         ON CONFLICT (slug) DO NOTHING
+         RETURNING id, version_number`,
+        [
+          cRes.rows[0].id,
+          catRes.rows[0].id,
+          d.seoTitle || d.title,
+          d.slug,
+          d.metaDescription || d.content.slice(0, 220),
+          d.content,
+          agreementId,
+          d.qualityScore || 85,
+          d.wordCount,
+          Array.isArray(d.searchTerms) ? d.searchTerms : [],
+          JSON.stringify((d.localResearchSources || d.references || []).map((r) => r.url).filter(Boolean)),
+          JSON.stringify(d.localResearchSources || d.references || []),
+        ]
+      );
+      articleId = aRes.rows[0]?.id || null;
+      articleVersion = Number(aRes.rows[0]?.version_number || 1);
+      if (articleId) {
+        await client.query(`DELETE FROM article_versions WHERE article_id = $1`, [articleId]);
+      }
+    }
     if (articleId) {
       const emb = await embedText(d.content);
       if (emb) {
         await client.query(
-          `INSERT INTO article_embeddings (article_id, chunk_index, chunk_text, embedding, token_count)
-           VALUES ($1, 0, $2, $3::vector, $4)`,
-          [articleId, d.content.slice(0, 3500), `[${emb.join(',')}]`, d.wordCount]
+          `INSERT INTO article_embeddings (article_id, chunk_index, chunk_text, embedding, token_count, embedding_model, article_version)
+           VALUES ($1, 0, $2, $3::vector, $4, 'gemini-embedding-001', $5)`,
+          [articleId, d.content.slice(0, 3500), `[${emb.join(',')}]`, d.wordCount, articleVersion]
         );
       }
     }
@@ -786,7 +835,10 @@ async function main() {
   const qData = JSON.parse(fs.readFileSync(QUESTIONS_PATH, 'utf8'));
   const curators = JSON.parse(fs.readFileSync(CURATORS_PATH, 'utf8'));
   const tracker = loadTracker();
-  const globalTracked = loadAllTrackedIds();
+  const regenMap = REGEN_FILE && fs.existsSync(REGEN_FILE)
+    ? JSON.parse(fs.readFileSync(REGEN_FILE, 'utf8'))
+    : null;
+  const globalTracked = loadAllTrackedIds(regenMap ? 'r' : null);
 
   if (PUBLISH_MODE) {
     await publishApproved(tracker, curators);
@@ -805,7 +857,12 @@ async function main() {
       const cur = curators[cat.slug];
       if (!cur) continue;
 
-      const pending = cat.questions.filter((q) => !globalTracked.has(qidFor(q)) && isEvergreenInformational(q));
+      const pending = cat.questions.filter((q) => {
+        const id = qidFor(q);
+        if (globalTracked.has(id)) return false;
+        if (regenMap && !regenMap[id]) return false;
+        return isEvergreenInformational(q);
+      });
       let generated = 0;
       console.log(`[${WORKER_ID || 'main'}] Category ${cat.slug}: ${pending.length} pending questions`);
 
@@ -858,7 +915,13 @@ async function main() {
 
       try {
         const cleanRaw = await callGemini(selectPrompt, null, 2048, true);
-        const cleaned = cleanRaw.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+        const cleaned = cleanRaw
+          .replace(/^```json\s*/i, '')
+          .replace(/```\s*$/i, '')
+          .trim()
+          .replace(/\[\s*P(\d+)\s*\]/gi, '$1')
+          .replace(/(?<=\[|,)\s*P(\d+)\s*(?=,|\])/gi, ' $1 ')
+          .replace(/"P(\d+)"/gi, '$1');
         const parsed = JSON.parse(cleaned);
         const byId = new Map(pool.map((p) => [p.id, p.text]));
         const usedIds = new Set();
@@ -871,7 +934,7 @@ async function main() {
             if (!sec?.heading || !Array.isArray(sec.paragraphIds)) continue;
             const secParas = [];
             for (const rawId of sec.paragraphIds) {
-              const id = Number(rawId);
+              const id = Number(String(rawId).replace(/^P/i, '').trim());
               if (!byId.has(id) || usedIds.has(id)) continue;
               usedIds.add(id);
               secParas.push(byId.get(id));
@@ -956,7 +1019,8 @@ async function main() {
 
         if (AUTO_PUBLISH && pubPool) {
           try {
-            const pubRes = await publishOneDraft(pubPool, draftObj, cur);
+            const oldArticleId = regenMap?.[qid]?.old_article_id || null;
+            const pubRes = await publishOneDraft(pubPool, draftObj, cur, oldArticleId);
             articleId = pubRes.articleId;
             veralmUrl = pubRes.veralmUrl;
             status = 'published';

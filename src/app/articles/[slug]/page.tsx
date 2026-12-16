@@ -331,6 +331,33 @@ export default async function ArticlePreviewPage({ params, searchParams }: Props
     'This verified article is part of the VeraLM knowledge database, licensed directly from expert creators to ground AI answers with verifiable truth.';
 
   const fullContent = article.content || excerpt;
+  const buildPublicPreview = (markdown: string): string => {
+    const blocks = markdown
+      .split(/\n{2,}/)
+      .map((b) => b.trim())
+      .filter(Boolean);
+    if (blocks.length <= 2) return blocks.slice(0, 1).join('\n\n') || excerpt;
+
+    const totalWords = markdown.split(/\s+/).filter(Boolean).length;
+    const targetWords = Math.min(700, Math.max(250, Math.floor(totalWords * 0.45)));
+    const maxBlocks = Math.max(2, Math.floor(blocks.length * 0.5));
+
+    const picked: string[] = [];
+    let wordsSoFar = 0;
+    for (const block of blocks) {
+      if (picked.length >= maxBlocks) break;
+      const w = block.split(/\s+/).filter(Boolean).length;
+      if (picked.length >= 2 && wordsSoFar + w > targetWords) break;
+      picked.push(block);
+      wordsSoFar += w;
+    }
+    // Drop a trailing dangling heading with no body paragraph after it
+    while (picked.length > 1 && /^#{1,6}\s/.test(picked[picked.length - 1])) {
+      picked.pop();
+    }
+    return picked.join('\n\n') || excerpt;
+  };
+  const publicPreviewContent = isAuthorized ? '' : buildPublicPreview(fullContent);
   const qualityScore = article.composite_quality_score
     ? Math.round(Number(article.composite_quality_score))
     : 95;
@@ -667,8 +694,29 @@ export default async function ArticlePreviewPage({ params, searchParams }: Props
               </div>
             </div>
           ) : (
-            /* Premium / Pro Gate for direct unauthenticated visitors */
+            /* Public ~45% Preview + Pro/Citation Gate for direct unauthenticated visitors */
             <div className="space-y-6">
+              {publicPreviewContent && (
+                <div className="relative p-8 sm:p-10 rounded-2xl bg-card border border-border shadow-sm overflow-hidden">
+                  <div className="flex items-center justify-between pb-5 mb-6 border-b border-border">
+                    <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                      <BookOpen className="h-4 w-4 text-primary" />
+                      Public Article Preview
+                    </div>
+                    <span className="text-xs text-muted-foreground">
+                      ~45% preview · {wordCount} words total
+                    </span>
+                  </div>
+                  <article className="prose dark:prose-invert max-w-none">
+                    <MarkdownRenderer content={publicPreviewContent} />
+                  </article>
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-card via-card/85 to-transparent"
+                  />
+                </div>
+              )}
+
               <div className="p-8 rounded-2xl border border-primary/30 bg-gradient-to-b from-card via-card to-primary/5 text-center shadow-lg relative overflow-hidden">
                 <div className="w-16 h-16 rounded-3xl bg-primary/10 text-primary flex items-center justify-center mx-auto mb-4 border border-primary/20 shadow-inner">
                   <Lock className="h-8 w-8" />

@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import { db } from '@/db/client';
 import { categories } from '@/db/schema';
 import { authenticateAndMeterApiKey } from '@/lib/api-key-auth';
+import { createCitationToken } from '@/lib/citation-token';
 import { recordQueryAndAttribution } from '@/lib/services/attribution';
 import { searchKnowledgeBase } from '@/lib/services/knowledge';
 
@@ -149,15 +150,19 @@ export async function POST(request: NextRequest) {
         })),
       });
 
-      const formatted = vaultResults.map((r, i) => ({
-        index: i + 1,
-        title: r.title,
-        author: r.author_name,
-        freshness: r.freshness_status || 'current',
-        verified_domain: r.verified_domain || null,
-        url: `${baseUrl}/articles/${r.slug}#passage-${r.chunk_index ?? 0}`,
-        excerpt: r.chunk_text,
-      }));
+      const formatted = vaultResults.map((r, i) => {
+        const slugOrId = r.slug || r.article_id;
+        const citationToken = createCitationToken(slugOrId, `mcp:${keyAuth.keyPrefix}`);
+        return {
+          index: i + 1,
+          title: r.title,
+          author: r.author_name,
+          freshness: r.freshness_status || 'current',
+          verified_domain: r.verified_domain || null,
+          url: `${baseUrl}/articles/${slugOrId}?token=${citationToken}#passage-${r.chunk_index ?? 0}`,
+          excerpt: r.chunk_text,
+        };
+      });
 
       return jsonRpcResult(
         id,
