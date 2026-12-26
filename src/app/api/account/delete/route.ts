@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { eq, inArray } from 'drizzle-orm';
+import { eq, inArray, or, sql } from 'drizzle-orm';
 import { db } from '@/db/client';
 import {
   apiKeys,
@@ -12,6 +12,7 @@ import {
   creatorApplications,
   creatorPayoutMethods,
   creatorProfiles,
+  licensingAgreements,
   searchQueries,
   sharedAnswers,
   users,
@@ -71,7 +72,30 @@ export async function POST(request: NextRequest) {
             signal: AbortSignal.timeout(10_000),
           }
         );
-        if (!stripeRes.ok && stripeRes.status !== 404 && stripeRes.status !== 400) {
+        let stripeAlreadyCanceled = stripeRes.status === 404;
+        if (!stripeRes.ok && !stripeAlreadyCanceled && stripeRes.status === 400) {
+          const errJson = (await stripeRes.json().catch(() => ({}))) as {
+            error?: { code?: string; message?: string };
+          };
+          const errMsg = errJson?.error?.message || '';
+          if (errJson?.error?.code === 'resource_missing' || /already\s*cancel/i.test(errMsg)) {
+            stripeAlreadyCanceled = true;
+          } else {
+            // Confirm subscription state via GET before accepting a 400 (VLM-6-01)
+            const checkRes = await fetch(
+              `https://api.stripe.com/v1/subscriptions/${encodeURIComponent(billingAccount.providerSubscriptionId)}`,
+              {
+                headers: { Authorization: `Bearer ${process.env.STRIPE_SECRET_KEY}` },
+                signal: AbortSignal.timeout(10_000),
+              }
+            ).catch(() => null);
+            if (checkRes?.ok) {
+              const subJson = (await checkRes.json().catch(() => ({}))) as { status?: string };
+              stripeAlreadyCanceled = subJson.status === 'canceled' || subJson.status === 'incomplete_expired';
+            }
+          }
+        }
+        if (!stripeRes.ok && !stripeAlreadyCanceled) {
           console.error('[Account Delete] Stripe cancel failed:', stripeRes.status);
           return NextResponse.json(
             { error: 'Could not cancel active Stripe subscription. Please try again.' },
@@ -95,7 +119,22 @@ export async function POST(request: NextRequest) {
             signal: AbortSignal.timeout(10_000),
           }
         );
-        if (!polarRes.ok && ![403, 404, 410, 422].includes(polarRes.status)) {
+        // Never swallow HTTP 403 (insufficient scope/auth error); verify state on 422 before proceeding (VLM-6-01)
+        let polarAlreadyCanceled = polarRes.status === 404 || polarRes.status === 410;
+        if (!polarRes.ok && !polarAlreadyCanceled && polarRes.status === 422) {
+          const checkRes = await fetch(
+            `${polarBase}/v1/subscriptions/${encodeURIComponent(billingAccount.providerSubscriptionId)}`,
+            {
+              headers: { Authorization: `Bearer ${process.env.POLAR_ACCESS_TOKEN}` },
+              signal: AbortSignal.timeout(10_000),
+            }
+          ).catch(() => null);
+          if (checkRes?.ok) {
+            const subJson = (await checkRes.json().catch(() => ({}))) as { status?: string };
+            polarAlreadyCanceled = subJson.status === 'canceled' || subJson.status === 'revoked';
+          }
+        }
+        if (!polarRes.ok && !polarAlreadyCanceled) {
           console.error('[Account Delete] Polar cancel failed:', polarRes.status);
           return NextResponse.json(
             { error: 'Could not cancel active Polar subscription. Please try again.' },
@@ -115,11 +154,17 @@ export async function POST(request: NextRequest) {
       const now = new Date();
       await tx.delete(conversations).where(eq(conversations.userId, userId));
       await tx.delete(apiKeys).where(eq(apiKeys.userId, userId));
-      await tx.delete(articleRatings).where(eq(articleRatings.userId, userId));
+      await tx
+        .delete(articleRatings)
+        .where(or(eq(articleRatings.userId, userId), eq(articleRatings.raterKey, `user:${userId}`)));
       await tx.delete(sharedAnswers).where(eq(sharedAnswers.createdBy, userId));
       if (userEmail) {
-        await tx.delete(creatorApplications).where(eq(creatorApplications.email, userEmail));
-        await tx.delete(contactSubmissions).where(eq(contactSubmissions.email, userEmail));
+        await tx
+          .delete(creatorApplications)
+          .where(sql`LOWER(${creatorApplications.email}) = LOWER(${userEmail})`);
+        await tx
+          .delete(contactSubmissions)
+          .where(sql`LOWER(${contactSubmissions.email}) = LOWER(${userEmail})`);
       }
       await tx
         .update(searchQueries)
@@ -144,6 +189,7 @@ export async function POST(request: NextRequest) {
           await tx
             .update(articles)
             .set({
+              status: 'withdrawn',
               licensingStatus: 'withdrawn',
               withdrawalEffectiveAt: now,
               updatedAt: now,
@@ -152,11 +198,17 @@ export async function POST(request: NextRequest) {
           await tx.delete(articleEmbeddings).where(inArray(articleEmbeddings.articleId, articleIds));
         }
 
+        await tx
+          .update(licensingAgreements)
+          .set({ isCurrent: false, revokedAt: now, ipAddress: null, userAgent: null })
+          .where(eq(licensingAgreements.creatorId, profile.id));
+
         await tx.delete(creatorPayoutMethods).where(eq(creatorPayoutMethods.creatorId, profile.id));
         await tx
           .update(creatorProfiles)
           .set({
             displayName: 'Deleted User',
+            slug: `deleted-${userId.slice(0, 8)}`,
             bio: null,
             country: null,
             websiteUrl: null,
@@ -220,6 +272,7 @@ export async function POST(request: NextRequest) {
     const res = NextResponse.json({ deleted: true });
     res.cookies.delete('veralm_reader_uid');
     res.cookies.delete('veralm_pro_uid');
+    res.cookies.delete('veralm_cid');
     return res;
   } catch (err) {
     console.error('[Account Delete POST] Error:', err);

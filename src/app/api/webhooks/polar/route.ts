@@ -313,8 +313,9 @@ export async function POST(request: NextRequest) {
 
           const orderId = asString(data.id);
           const currency = asString(data.currency)?.toLowerCase() ?? null;
-          // Credit strictly from Polar's settled order amount, never untrusted metadata
-          const settledCents = asNumber(data.amount) ?? asNumber(data.subtotal_amount);
+          // Prefer Polar pre-tax net_amount so MoR sales tax/VAT is never credited as API wallet balance (VLM-3-06)
+          const settledCents =
+            asNumber(data.net_amount) ?? asNumber(data.subtotal_amount) ?? asNumber(data.amount);
 
           if (
             currency === 'usd' &&
@@ -396,7 +397,10 @@ export async function POST(request: NextRequest) {
                 asNumber(data.refunded_amount) ?? origTx.amountCents
               );
               const reversals = await tx
-                .select({ amountCents: apiCreditTransactions.amountCents })
+                .select({
+                  amountCents: apiCreditTransactions.amountCents,
+                  requestedAmountCents: apiCreditTransactions.requestedAmountCents,
+                })
                 .from(apiCreditTransactions)
                 .where(
                   and(
@@ -404,8 +408,9 @@ export async function POST(request: NextRequest) {
                     eq(apiCreditTransactions.txType, 'refund')
                   )
                 );
+              // Track cumulative requested refund cents so deficit refunds never double-deduct future topups (VLM-3-02)
               const alreadyReversed = reversals.reduce(
-                (sum, r) => sum + Math.abs(Number(r.amountCents || 0)),
+                (sum, r) => sum + Math.abs(Number(r.requestedAmountCents ?? r.amountCents ?? 0)),
                 0
               );
               const targetReverse = Math.min(origTx.amountCents, totalRefundedCents);
@@ -416,25 +421,30 @@ export async function POST(request: NextRequest) {
                   .select({ balance: users.apiCreditBalanceCents })
                   .from(users)
                   .where(eq(users.id, origTx.userId))
+                  .for('update')
                   .limit(1);
+
+                const currentBalance = existingUser?.balance ?? 0;
+                const actualDeducted = Math.min(currentBalance, deltaCents);
+                const deficitCents = Math.max(0, deltaCents - actualDeducted);
 
                 const [updatedUser] = await tx
                   .update(users)
                   .set({
-                    apiCreditBalanceCents: sql`GREATEST(0, ${users.apiCreditBalanceCents} - ${deltaCents})`,
+                    apiCreditBalanceCents: sql`GREATEST(0, ${users.apiCreditBalanceCents} - ${actualDeducted})`,
                     updatedAt: new Date(),
                   })
                   .where(eq(users.id, origTx.userId))
                   .returning({ balance: users.apiCreditBalanceCents });
 
                 if (updatedUser) {
-                  const deficitCents = Math.max(0, deltaCents - (existingUser?.balance ?? 0));
                   await tx.insert(apiCreditTransactions).values({
                     userId: origTx.userId,
-                    amountCents: -Math.min(existingUser?.balance ?? 0, deltaCents),
+                    amountCents: -actualDeducted,
+                    requestedAmountCents: deltaCents,
                     balanceAfterCents: updatedUser.balance,
                     txType: 'refund',
-                    description: `Polar order refund (${orderId}${deficitCents > 0 ? `, deficit=${deficitCents}c` : ''})`,
+                    description: `Polar order refund (${orderId}, requested ${deltaCents}c${deficitCents > 0 ? `, deficit=${deficitCents}c` : ''})`,
                     paymentIntentId: orderId,
                     provider: 'polar',
                     providerRefundId: `polar_refund:${orderId}:${targetReverse}`,

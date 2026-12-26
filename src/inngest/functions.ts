@@ -1,14 +1,19 @@
 import * as Sentry from "@sentry/nextjs";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { inngest } from "./client";
 import { db } from "@/db/client";
-import { articles, categories, creatorProfiles } from "@/db/schema";
+import { articles, categories, creatorProfiles, licensingAgreements } from "@/db/schema";
 import { deleteArticleEmbeddings, processArticleEmbeddings } from "@/lib/ai";
 import { auditArticleSubmission } from "@/lib/ai-detector";
+import {
+  CREATOR_LICENSING_AGREEMENT_VERSION,
+  getCanonicalAgreementSha256,
+} from "@/lib/legal/agreement";
 
 export const verifyArticle = inngest.createFunction(
   {
     id: "verify-article",
+    concurrency: { limit: 3 },
     retries: 2,
     triggers: [{ event: "article/submitted" }],
     onFailure: async ({ error }: { error: unknown }) => {
@@ -29,6 +34,8 @@ export const verifyArticle = inngest.createFunction(
           qualityScore: articles.compositeQualityScore,
           categoryName: categories.name,
           authorName: creatorProfiles.displayName,
+          reputationTier: creatorProfiles.reputationTier,
+          identityVerified: creatorProfiles.identityVerified,
         })
         .from(articles)
         .leftJoin(categories, eq(articles.categoryId, categories.id))
@@ -44,8 +51,31 @@ export const verifyArticle = inngest.createFunction(
         return await auditArticleSubmission(article.title, article.content);
       });
 
+      // Verify current canonical licensing agreement & creator trust tier before auto-approving (VLM-4-02, VLM-4-03)
+      const activeAgreementId = await step.run("verify-current-licensing", async () => {
+        const [agree] = await db
+          .select({ id: licensingAgreements.id })
+          .from(licensingAgreements)
+          .where(
+            and(
+              eq(licensingAgreements.creatorId, article.creatorId),
+              eq(licensingAgreements.isCurrent, true),
+              isNull(licensingAgreements.revokedAt),
+              eq(licensingAgreements.agreementVersion, CREATOR_LICENSING_AGREEMENT_VERSION),
+              eq(licensingAgreements.agreementTextHash, getCanonicalAgreementSha256())
+            )
+          )
+          .limit(1);
+        return agree?.id ?? null;
+      });
+
+      const isTrustedCreator =
+        article.identityVerified === true ||
+        article.reputationTier === 'established' ||
+        article.reputationTier === 'expert';
+
       const nextStatus =
-        audit.verdict === 'approved' && Boolean(article.licensingAgreementId)
+        audit.verdict === 'approved' && Boolean(activeAgreementId) && isTrustedCreator
           ? 'approved'
           : audit.verdict === 'revision_requested'
             ? 'requires_revision'
@@ -61,6 +91,7 @@ export const verifyArticle = inngest.createFunction(
               aiProbabilityScore: audit.aiProbabilityScore.toFixed(2),
               status: nextStatus,
               licensingStatus: nextStatus === 'approved' ? 'active' : 'pending',
+              ...(activeAgreementId ? { licensingAgreementId: activeAgreementId } : {}),
               approvedAt: nextStatus === 'approved' ? new Date() : null,
               revisionInstructions: nextStatus === 'requires_revision' ? audit.flaggedSignals.join(' ') : null,
             })
@@ -109,6 +140,7 @@ export const verifyArticle = inngest.createFunction(
 export const processEmbedding = inngest.createFunction(
   {
     id: "process-embedding",
+    concurrency: { limit: 3 },
     retries: 2,
     triggers: [{ event: "article/approved" }],
     onFailure: async ({ error }: { error: unknown }) => {

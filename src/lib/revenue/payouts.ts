@@ -36,6 +36,72 @@ function maskIdentifier(val: string): string {
   return `${val.slice(0, 3)}***${val.slice(-3)}`;
 }
 
+// OFAC / comprehensive sanctions jurisdictions blocked from automated payouts
+const SANCTIONED_COUNTRIES = new Set([
+  'KP', 'IR', 'SY', 'CU', 'RU', 'BY',
+  'NORTH KOREA', 'DPRK', 'IRAN', 'SYRIA', 'CUBA', 'RUSSIA', 'BELARUS',
+]);
+
+function isSanctionedCountry(country: string | null | undefined): boolean {
+  if (!country) return false;
+  return SANCTIONED_COUNTRIES.has(country.trim().toUpperCase());
+}
+
+class StripeTransferError extends Error {
+  readonly httpStatus?: number;
+  readonly isDefinitiveClientRejection: boolean;
+
+  constructor(message: string, httpStatus?: number) {
+    super(message);
+    this.name = 'StripeTransferError';
+    this.httpStatus = httpStatus;
+    // Only definitive 4xx client rejections (excluding 408 timeout / 429 rate limit) guarantee Stripe created no transfer
+    this.isDefinitiveClientRejection =
+      typeof httpStatus === 'number' &&
+      httpStatus >= 400 &&
+      httpStatus < 500 &&
+      httpStatus !== 408 &&
+      httpStatus !== 429;
+  }
+}
+
+async function verifyStripeConnectPayoutsEnabled(accountId: string): Promise<boolean> {
+  const stripeKey = process.env.STRIPE_SECRET_KEY;
+  if (!stripeKey) return false;
+  const res = await fetch(`https://api.stripe.com/v1/accounts/${encodeURIComponent(accountId)}`, {
+    headers: { Authorization: `Bearer ${stripeKey}` },
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) return false;
+  const acct = (await res.json()) as { payouts_enabled?: boolean };
+  return acct.payouts_enabled === true;
+}
+
+async function findStripeTransferByIdempotencyKey(
+  revenuePeriod: string,
+  idempotencyKey: string
+): Promise<string | null> {
+  const stripeKey = process.env.STRIPE_SECRET_KEY;
+  if (!stripeKey) return null;
+  try {
+    const res = await fetch(
+      `https://api.stripe.com/v1/transfers?transfer_group=${encodeURIComponent(`veralm_${revenuePeriod}`)}&limit=100`,
+      {
+        headers: { Authorization: `Bearer ${stripeKey}` },
+        signal: AbortSignal.timeout(10_000),
+      }
+    );
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      data?: Array<{ id?: string; metadata?: Record<string, string> }>;
+    };
+    const match = json.data?.find((t) => t.metadata?.idempotencyKey === idempotencyKey);
+    return match?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
 async function createStripeConnectTransfer(opts: {
   amountUsd: number;
   destinationAccountId: string;
@@ -45,12 +111,12 @@ async function createStripeConnectTransfer(opts: {
 }): Promise<string> {
   const stripeKey = process.env.STRIPE_SECRET_KEY;
   if (!stripeKey) {
-    throw new Error('STRIPE_SECRET_KEY is not configured');
+    throw new StripeTransferError('STRIPE_SECRET_KEY is not configured', 400);
   }
 
   const amountCents = Math.round(opts.amountUsd * 100);
   if (amountCents < 100) {
-    throw new Error('Transfer amount below $1.00 minimum');
+    throw new StripeTransferError('Transfer amount below $1.00 minimum', 400);
   }
 
   const params = new URLSearchParams({
@@ -60,6 +126,7 @@ async function createStripeConnectTransfer(opts: {
     transfer_group: `veralm_${opts.revenuePeriod}`,
     'metadata[creatorId]': opts.creatorId,
     'metadata[revenuePeriod]': opts.revenuePeriod,
+    'metadata[idempotencyKey]': opts.idempotencyKey,
   });
 
   const res = await fetch('https://api.stripe.com/v1/transfers', {
@@ -75,7 +142,10 @@ async function createStripeConnectTransfer(opts: {
 
   const data = (await res.json()) as { id?: string; error?: { message?: string } };
   if (!res.ok || !data.id) {
-    throw new Error(data.error?.message || `Stripe transfer failed (${res.status})`);
+    throw new StripeTransferError(
+      data.error?.message || `Stripe transfer failed (${res.status})`,
+      res.status
+    );
   }
 
   return data.id;
@@ -89,7 +159,7 @@ export async function executeCreatorPayouts(options?: {
   period?: string;
   actorId?: string;
 }): Promise<PayoutExecutionSummary> {
-  // Reconcile any pending_payout rows that already have a Stripe transfer ID recorded
+  // Reconcile any pending_payout rows that already have a Stripe transfer ID OR an in-flight idempotency key
   const strandedStripeRows = await db
     .select({
       id: creatorEarnings.id,
@@ -97,28 +167,53 @@ export async function executeCreatorPayouts(options?: {
       revenuePeriod: creatorEarnings.revenuePeriod,
       netEarnings: creatorEarnings.creatorNetEarnings,
       stripeTransferId: creatorEarnings.stripeTransferId,
+      payoutReference: creatorEarnings.payoutReference,
+      payoutMethodSnapshot: creatorEarnings.payoutMethodSnapshot,
     })
     .from(creatorEarnings)
     .where(
       and(
         eq(creatorEarnings.status, 'pending_payout'),
-        sql`${creatorEarnings.stripeTransferId} IS NOT NULL`
+        sql`(${creatorEarnings.stripeTransferId} IS NOT NULL OR ${creatorEarnings.payoutReference} LIKE 'veralm_payout_%')`
       )
     );
 
   if (strandedStripeRows.length > 0) {
-    const byTransfer = new Map<string, typeof strandedStripeRows>();
+    const byGroup = new Map<string, typeof strandedStripeRows>();
     for (const r of strandedStripeRows) {
-      if (!r.stripeTransferId) continue;
-      const list = byTransfer.get(r.stripeTransferId) ?? [];
+      const groupKey = r.stripeTransferId || r.payoutReference;
+      if (!groupKey) continue;
+      const list = byGroup.get(groupKey) ?? [];
       list.push(r);
-      byTransfer.set(r.stripeTransferId, list);
+      byGroup.set(groupKey, list);
     }
-    for (const [transferId, tRows] of byTransfer.entries()) {
+    for (const [groupKey, tRows] of byGroup.entries()) {
       const tIds = tRows.map((r) => r.id);
       const tAmount = tRows.reduce((s, r) => s + Number(r.netEarnings || 0), 0);
       const tCreatorId = tRows[0].creatorId;
       const tPeriod = tRows.map((r) => r.revenuePeriod).sort().at(-1) ?? tRows[0].revenuePeriod;
+      let resolvedTransferId = tRows[0].stripeTransferId || null;
+
+      if (!resolvedTransferId && groupKey.startsWith('veralm_payout_')) {
+        resolvedTransferId = await findStripeTransferByIdempotencyKey(tPeriod, groupKey);
+        if (!resolvedTransferId) {
+          // Ambiguous timeout not yet confirmed on Stripe: keep locked in pending_payout (never double-pay)
+          continue;
+        }
+      }
+      if (!resolvedTransferId) continue;
+
+      const snap = (tRows[0].payoutMethodSnapshot as {
+        methodType?: string;
+        accountIdentifier?: string;
+        currency?: string;
+      } | null) ?? null;
+      const maskedDestSnapshot = {
+        methodType: snap?.methodType || 'stripe_connect',
+        accountIdentifier: maskIdentifier(snap?.accountIdentifier || ''),
+        currency: snap?.currency || 'USD',
+      };
+
       const now = new Date();
       try {
         await db.transaction(async (tx) => {
@@ -127,25 +222,74 @@ export async function executeCreatorPayouts(options?: {
             .set({
               status: 'paid',
               paidAt: now,
-              payoutReference: transferId,
-              notes: `Reconciled Stripe Connect (${transferId})`,
+              stripeTransferId: resolvedTransferId,
+              payoutReference: resolvedTransferId,
+              payoutMethodSnapshot: maskedDestSnapshot,
+              notes: `Reconciled Stripe Connect (${resolvedTransferId})`,
               updatedAt: now,
             })
             .where(and(inArray(creatorEarnings.id, tIds), eq(creatorEarnings.status, 'pending_payout')))
             .returning({ id: creatorEarnings.id });
+
           if (updated.length > 0) {
+            const updatedIdSet = new Set(updated.map((u) => u.id));
+            const settledRows = tRows.filter((r) => updatedIdSet.has(r.id));
+            const settledAmount = settledRows.reduce((s, r) => s + Number(r.netEarnings || 0), 0);
+
             await tx
               .update(creatorProfiles)
               .set({
-                totalLifetimeEarnings: sql`${creatorProfiles.totalLifetimeEarnings} + ${tAmount.toFixed(4)}::numeric`,
+                totalLifetimeEarnings: sql`${creatorProfiles.totalLifetimeEarnings} + ${settledAmount.toFixed(4)}::numeric`,
                 updatedAt: now,
               })
               .where(eq(creatorProfiles.id, tCreatorId));
+
+            const [batch] = await tx
+              .insert(payoutBatches)
+              .values({
+                revenuePeriod: tPeriod,
+                payoutReference: resolvedTransferId,
+                settledBy: options?.actorId || null,
+                totalAmountUsd: settledAmount.toFixed(4),
+                itemCount: settledRows.length,
+              })
+              .returning({ id: payoutBatches.id });
+
+            if (batch) {
+              await tx
+                .insert(payoutItems)
+                .values(
+                  settledRows.map((r) => ({
+                    batchId: batch.id,
+                    earningId: r.id,
+                    creatorId: tCreatorId,
+                    amountUsd: Number(r.netEarnings || 0).toFixed(4),
+                    methodType: 'stripe_connect',
+                    destinationSnapshot: maskedDestSnapshot,
+                  }))
+                )
+                .onConflictDoNothing();
+            }
+
+            await tx.insert(auditLog).values({
+              actorId: options?.actorId || null,
+              actorRole: options?.actorId ? 'superadmin' : 'system',
+              action: 'creator.payout_reconciled',
+              entityType: 'creator_earnings',
+              entityId: settledRows[0].id,
+              metadata: {
+                creatorId: tCreatorId,
+                earningIds: settledRows.map((r) => r.id),
+                revenuePeriod: tPeriod,
+                amountUsd: settledAmount,
+                transferId: resolvedTransferId,
+              },
+            });
           }
         });
       } catch (recErr) {
         Sentry.captureException(recErr);
-        console.error('[Payouts] Failed to reconcile stranded Stripe transfer:', transferId, recErr);
+        console.error('[Payouts] Failed to reconcile stranded Stripe transfer:', resolvedTransferId, recErr);
       }
     }
   }
@@ -195,7 +339,7 @@ export async function executeCreatorPayouts(options?: {
     const latestPeriod = creatorRows.map((r) => r.revenuePeriod).sort().at(-1) || 'current';
     const earningIds = creatorRows.map((r) => r.earningId);
 
-    // Enforce tax documentation compliance before releasing funds
+    // Enforce tax documentation & sanctions compliance before releasing funds
     if (!creatorRows[0]?.taxCountry || !creatorRows[0]?.taxId) {
       skippedCount += creatorRows.length;
       for (const r of creatorRows) {
@@ -207,6 +351,22 @@ export async function executeCreatorPayouts(options?: {
           methodType: 'none',
           status: 'skipped',
           reason: 'Tax documentation (W-9 / W-8BEN) required before payout release',
+        });
+      }
+      continue;
+    }
+
+    if (isSanctionedCountry(creatorRows[0]?.taxCountry)) {
+      skippedCount += creatorRows.length;
+      for (const r of creatorRows) {
+        items.push({
+          earningId: r.earningId,
+          creatorId,
+          revenuePeriod: r.revenuePeriod,
+          amountUsd: Number(r.netEarnings || 0),
+          methodType: 'none',
+          status: 'skipped',
+          reason: 'Payout blocked pending sanctions/jurisdiction compliance review',
         });
       }
       continue;
@@ -242,6 +402,7 @@ export async function executeCreatorPayouts(options?: {
         methodType: creatorPayoutMethods.methodType,
         accountIdentifier: creatorPayoutMethods.accountIdentifier,
         currency: creatorPayoutMethods.currency,
+        isVerified: creatorPayoutMethods.isVerified,
       })
       .from(creatorPayoutMethods)
       .where(eq(creatorPayoutMethods.creatorId, creatorId))
@@ -267,15 +428,32 @@ export async function executeCreatorPayouts(options?: {
       continue;
     }
 
-    const maskedForClaim = maskIdentifier(defaultMethod?.accountIdentifier || '');
-    const claimSnapshot = defaultMethod
-      ? {
+    // Require verified payout method (Stripe Connect OAuth/KYC or admin-verified payout destination)
+    if (defaultMethod && !defaultMethod.isVerified && methodType !== 'stripe_connect') {
+      skippedCount += creatorRows.length;
+      for (const r of creatorRows) {
+        items.push({
+          earningId: r.earningId,
+          creatorId,
+          revenuePeriod: r.revenuePeriod,
+          amountUsd: Number(r.netEarnings || 0),
           methodType,
-          accountIdentifier: defaultMethod.accountIdentifier,
-          maskedAccountIdentifier: maskedForClaim,
-          currency: defaultMethod.currency,
-        }
-      : null;
+          status: 'skipped',
+          reason: 'Payout method requires compliance verification before disbursement',
+        });
+      }
+      continue;
+    }
+
+    const rawIdentifierForMask = defaultMethod?.accountIdentifier || creatorRows[0]?.stripeAccountId || '';
+    const maskedForClaim = maskIdentifier(rawIdentifierForMask);
+    // Store ONLY masked destination details in creator_earnings / payout_items snapshots (VLM-3-05)
+    const claimSnapshot = {
+      methodType,
+      payoutMethodId: defaultMethod?.id ?? null,
+      accountIdentifier: maskedForClaim,
+      currency: defaultMethod?.currency || 'USD',
+    };
 
     // Atomic all-or-nothing claim + snapshot inside a single transaction so partial claims roll back cleanly
     const claimOk = await db.transaction(async (tx) => {
@@ -356,7 +534,35 @@ export async function executeCreatorPayouts(options?: {
         continue;
       }
 
+      const payoutsEnabled = await verifyStripeConnectPayoutsEnabled(destination);
+      if (!payoutsEnabled) {
+        for (const r of creatorRows) {
+          await db
+            .update(creatorEarnings)
+            .set({
+              status: r.status,
+              notes: 'Stripe Connect account KYC / payouts_enabled verification incomplete',
+              updatedAt: new Date(),
+            })
+            .where(eq(creatorEarnings.id, r.earningId));
+        }
+        skippedCount += creatorRows.length;
+        for (const r of creatorRows) {
+          items.push({
+            earningId: r.earningId,
+            creatorId,
+            revenuePeriod: r.revenuePeriod,
+            amountUsd: Number(r.netEarnings || 0),
+            methodType,
+            status: 'skipped',
+            reason: 'Stripe Connect account payouts_enabled is false (KYC required)',
+          });
+        }
+        continue;
+      }
+
       let transferCreatedId: string | null = null;
+      let activeIdempotencyKey: string | null = null;
       try {
         // Collision-free SHA-256 idempotency key covering the entire sorted earning ID list
         const idHash = crypto
@@ -365,6 +571,7 @@ export async function executeCreatorPayouts(options?: {
           .digest('hex')
           .slice(0, 32);
         const idempotencyKey = `veralm_payout_${idHash}`;
+        activeIdempotencyKey = idempotencyKey;
 
         // Persist durable payout attempt reference BEFORE calling Stripe
         await db
@@ -438,7 +645,11 @@ export async function executeCreatorPayouts(options?: {
                 creatorId,
                 amountUsd: Number(r.netEarnings || 0).toFixed(4),
                 methodType,
-                destinationSnapshot: maskedForClaim || destination,
+                destinationSnapshot: {
+                  methodType,
+                  accountIdentifier: maskedForClaim || maskIdentifier(destination),
+                  currency: defaultMethod?.currency || 'USD',
+                },
               }))
             );
           }
@@ -475,6 +686,8 @@ export async function executeCreatorPayouts(options?: {
         }
       } catch (transferErr) {
         const msg = transferErr instanceof Error ? transferErr.message : 'Transfer error';
+        const isDefinitiveRejection =
+          transferErr instanceof StripeTransferError && transferErr.isDefinitiveClientRejection;
         try {
           if (transferCreatedId) {
             // Stripe transfer already succeeded; keep rows locked in pending_payout with transfer ID for reconciliation
@@ -488,18 +701,31 @@ export async function executeCreatorPayouts(options?: {
                 updatedAt: new Date(),
               })
               .where(inArray(creatorEarnings.id, earningIds));
-          } else {
-            // Transfer never completed; restore each row's exact prior status
+          } else if (isDefinitiveRejection) {
+            // Definitive 4xx Stripe rejection guarantees no transfer occurred; safe to restore prior status
             for (const r of creatorRows) {
               await db
                 .update(creatorEarnings)
                 .set({
                   status: r.status,
-                  notes: `Transfer retry needed: ${msg.slice(0, 200)}`,
+                  payoutReference: null,
+                  notes: `Transfer rejected by Stripe: ${msg.slice(0, 200)}`,
                   updatedAt: new Date(),
                 })
                 .where(eq(creatorEarnings.id, r.earningId));
             }
+          } else {
+            // Ambiguous network timeout or 5xx error: KEEP LOCKED in pending_payout with idempotencyKey
+            // so the next run reconciles against Stripe instead of ever issuing a duplicate transfer (VLM-3-01).
+            await db
+              .update(creatorEarnings)
+              .set({
+                status: 'pending_payout',
+                payoutReference: activeIdempotencyKey,
+                notes: `Ambiguous transfer outcome (${activeIdempotencyKey}); locked for Stripe reconciliation: ${msg.slice(0, 160)}`,
+                updatedAt: new Date(),
+              })
+              .where(inArray(creatorEarnings.id, earningIds));
           }
         } catch (fallbackDbErr) {
           Sentry.captureException(fallbackDbErr);
@@ -528,14 +754,12 @@ export async function executeCreatorPayouts(options?: {
       .update(creatorEarnings)
       .set({
         notes: batchNote,
-        payoutMethodSnapshot: defaultMethod
-          ? {
-              methodType,
-              accountIdentifier: defaultMethod.accountIdentifier,
-              maskedAccountIdentifier: masked,
-              currency: defaultMethod.currency,
-            }
-          : null,
+        payoutMethodSnapshot: {
+          methodType,
+          payoutMethodId: defaultMethod?.id ?? null,
+          accountIdentifier: masked,
+          currency: defaultMethod?.currency || 'USD',
+        },
         updatedAt: new Date(),
       })
       .where(inArray(creatorEarnings.id, earningIds));

@@ -18,16 +18,37 @@ const ENABLE_OPENAI_FALLBACK = false;
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
 const OPENAI_CHAT_MODEL = process.env.OPENAI_CHAT_MODEL || "gpt-4o-mini";
 
-// Prioritized list of active Gemini models to try per key before rotating
+// Prioritized list of pinned Gemini models to try per key before rotating (no floating aliases)
 const GEMINI_CANDIDATES = Array.from(
   new Set([
     "gemini-3.1-flash-lite",
     "gemini-3.5-flash-lite",
     DEFAULT_GEMINI_MODEL,
-    "gemini-flash-lite-latest",
     "gemini-2.5-flash-lite",
+    "gemini-2.5-flash",
   ])
 );
+
+// Per-key cooldown map to skip rate-limited (429) or revoked (401/403) keys quickly (VLM-4-04)
+const keyCooldownUntil = new Map<string, number>();
+
+function isKeyOnCooldown(key: string): boolean {
+  const until = keyCooldownUntil.get(key);
+  if (!until) return false;
+  if (Date.now() >= until) {
+    keyCooldownUntil.delete(key);
+    return false;
+  }
+  return true;
+}
+
+function markKeyErrorCooldown(key: string, errMsg: string): void {
+  if (/401|403|API_KEY_INVALID|PERMISSION_DENIED/i.test(errMsg)) {
+    keyCooldownUntil.set(key, Date.now() + 15 * 60 * 1000);
+  } else if (/429|RESOURCE_EXHAUSTED|quota|rate/i.test(errMsg)) {
+    keyCooldownUntil.set(key, Date.now() + 60 * 1000);
+  }
+}
 
 /**
  * Returns all distinct, active Gemini API keys configured in environment variables.
@@ -115,7 +136,7 @@ function toGeminiHistory(history: ChatTurn[] = []) {
 }
 
 function escapeXmlTags(text: string, tag: string): string {
-  return text.replace(new RegExp(`<(\\/?${tag})>`, "gi"), "&lt;$1&gt;");
+  return text.replace(new RegExp(`<(\\/?${tag}\\b[^>]*)>`, "gi"), "&lt;$1&gt;");
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number, signal?: AbortSignal): Promise<T> {
@@ -150,9 +171,10 @@ function withTimeout<T>(promise: Promise<T>, ms: number, signal?: AbortSignal): 
  */
 export async function rewriteFollowUpQuery(
   query: string,
-  history: ChatTurn[]
+  history: ChatTurn[],
+  signal?: AbortSignal
 ): Promise<string> {
-  if (!history || history.length === 0) return query;
+  if (!history || history.length === 0 || signal?.aborted) return query;
 
   const recent = escapeXmlTags(
     escapeXmlTags(
@@ -173,7 +195,7 @@ export async function rewriteFollowUpQuery(
       "You rewrite follow-up questions into concise standalone search queries. Output ONLY the search query.",
       rewritePrompt,
       0.0,
-      { maxOutputTokens: 60 }
+      { maxOutputTokens: 60, signal }
     );
     const rewritten = res.answer.replace(/^["']|["']$/g, "").trim();
     return rewritten && res.source === "gemini" ? rewritten : query;
@@ -206,6 +228,7 @@ export async function generateChatAnswer(
         if (options?.signal?.aborted) break;
         const keyIndex = (currentKeyCursor + offset) % totalKeys;
         const currentKey = geminiKeys[keyIndex];
+        if (isKeyOnCooldown(currentKey)) continue;
         const genAI = new GoogleGenerativeAI(currentKey);
         attempts++;
         try {
@@ -241,6 +264,7 @@ export async function generateChatAnswer(
           }
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : String(err);
+          markKeyErrorCooldown(currentKey, msg);
           console.warn(
             `[AI Providers] Gemini key #${keyIndex + 1} (${modelName}) unavailable: ${msg.slice(0, 140)}`
           );
@@ -288,6 +312,7 @@ export async function generateChatAnswer(
       "I couldn't generate an answer right now — all free AI services are temporarily reaching their rate window. Please try again in a moment.",
     modelUsed: "none",
     source: "fallback",
+    truncated: Boolean(options?.signal?.aborted),
   };
 }
 
@@ -318,6 +343,7 @@ export async function* generateChatAnswerStream(
         if (options?.signal?.aborted) break;
         const keyIndex = (currentKeyCursor + offset) % totalKeys;
         const currentKey = geminiKeys[keyIndex];
+        if (isKeyOnCooldown(currentKey)) continue;
         const genAI = new GoogleGenerativeAI(currentKey);
         attempts++;
         let emittedAny = false;
@@ -339,8 +365,13 @@ export async function* generateChatAnswerStream(
           const streamResult = await withTimeout(streamPromise, 20_000, options?.signal);
 
           let lastFinishReason: string | undefined;
-          for await (const chunk of streamResult.stream) {
+          const iterator = streamResult.stream[Symbol.asyncIterator]();
+          while (true) {
             if (options?.signal?.aborted) break;
+            // Enforce per-chunk idle timeout so stalled upstream streams cannot hang serverless functions (VLM-4-04)
+            const nextChunk = await withTimeout(iterator.next(), 15_000, options?.signal);
+            if (nextChunk.done) break;
+            const chunk = nextChunk.value;
             const candidateReason = chunk.candidates?.[0]?.finishReason;
             if (candidateReason) lastFinishReason = String(candidateReason);
             const delta = chunk.text();
@@ -368,6 +399,7 @@ export async function* generateChatAnswerStream(
           }
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : String(err);
+          markKeyErrorCooldown(currentKey, msg);
           console.warn(
             `[AI Providers] Stream key #${keyIndex + 1} (${modelName}) failed: ${msg.slice(0, 140)}`
           );

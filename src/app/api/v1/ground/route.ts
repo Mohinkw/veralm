@@ -32,12 +32,16 @@ export async function POST(request: NextRequest) {
       limit,
     });
     const sessionId = `api:${keyAuth.keyPrefix}`;
-    const citations = vaultResults.map((row, idx) => mapCitation(row, idx, sessionId));
+    // Only Pro or Pay-As-You-Go API keys receive full-article Citation Pass unlock tokens (VLM-4-01)
+    const allowFullUnlockToken = keyAuth.plan === 'pro' || keyAuth.billedToWallet;
+    const citations = vaultResults.map((row, idx) =>
+      mapCitation(row, idx, sessionId, allowFullUnlockToken)
+    );
 
     const articlesMap = new Map<string, SearchArticleUsed>();
     for (const row of vaultResults) {
       if (!articlesMap.has(row.article_id)) {
-        articlesMap.set(row.article_id, mapArticle(row, sessionId));
+        articlesMap.set(row.article_id, mapArticle(row, sessionId, allowFullUnlockToken));
       }
     }
     const articlesUsed = Array.from(articlesMap.values());

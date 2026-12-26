@@ -60,17 +60,20 @@ export function matchDemoVault(query: string): SearchVaultRow[] {
 export function mapCitation(
   row: SearchVaultRow,
   index: number,
-  sessionId?: string
+  sessionId?: string,
+  includeToken = true
 ): SearchCitation {
   const slug = row.slug || slugify(row.title) || row.article_id;
-  const citationToken = createCitationToken(slug, sessionId);
+  const citationToken = includeToken ? createCitationToken(slug, sessionId) : '';
   const anchor = typeof row.chunk_index === 'number' ? `#passage-${row.chunk_index}` : '';
   return {
     index: index + 1,
     article_id: row.article_id,
     article_title: row.title,
     slug,
-    url: `/articles/${slug}?token=${citationToken}${anchor}`,
+    url: includeToken
+      ? `/articles/${slug}?token=${citationToken}${anchor}`
+      : `/articles/${slug}${anchor}`,
     citation_token: citationToken,
     author_name: row.author_name || 'Domain Expert',
     approved_at: row.approved_at || new Date().toISOString(),
@@ -84,15 +87,21 @@ export function mapCitation(
   };
 }
 
-export function mapArticle(row: SearchVaultRow, sessionId?: string): SearchArticleUsed {
+export function mapArticle(
+  row: SearchVaultRow,
+  sessionId?: string,
+  includeToken = true
+): SearchArticleUsed {
   const slug = row.slug || slugify(row.title) || row.article_id;
-  const citationToken = createCitationToken(slug, sessionId);
+  const citationToken = includeToken ? createCitationToken(slug, sessionId) : '';
   const anchor = typeof row.chunk_index === 'number' ? `#passage-${row.chunk_index}` : '';
   return {
     article_id: row.article_id,
     title: row.title,
     slug,
-    url: `/articles/${slug}?token=${citationToken}${anchor}`,
+    url: includeToken
+      ? `/articles/${slug}?token=${citationToken}${anchor}`
+      : `/articles/${slug}${anchor}`,
     citation_token: citationToken,
     author_slug: row.author_slug || 'author',
     author_name: row.author_name || 'Domain Expert',
@@ -514,7 +523,8 @@ function buildSearchPrompts(
       .map((r, i) => {
         const safeTitle = escapeSourceTag(r.title).replace(/"/g, '&quot;');
         const safeAuthor = escapeSourceTag(r.author_name || 'Domain Expert').replace(/"/g, '&quot;');
-        const safeBody = escapeSourceTag(r.chunk_text || r.excerpt || '');
+        // Bound per-source context length to prevent bulk verbatim paywall extraction (VLM-4-01)
+        const safeBody = escapeSourceTag((r.chunk_text || r.excerpt || '').slice(0, 1600));
         return `<verified_source index="${i + 1}" title="${safeTitle}" author="${safeAuthor}">\n${safeBody}\n</verified_source>`;
       })
       .join('\n\n');
@@ -530,7 +540,7 @@ Guidelines:
 4. Depth & Structure (for informational/research questions):
    - For simple greetings or quick factual lookups → reply concisely in 1–3 sentences.
    - For informational, conceptual, "what is", "how", "why", or analytical questions → write a thorough, well-structured response (~350–650 words in standard mode) covering the core answer, mechanisms, examples, trade-offs, and clear headings using relevant details from <verified_source>.
-5. Minimal-Paraphrase Fidelity & Citations: When citing a <verified_source>, preserve the author's original wording, phrasing, numbers, terminology, code snippets, and math notation as closely as possible. Always use separate single brackets like [1] [2] right after the relevant sentence or clause—never comma-separated [1, 2].
+5. Faithful Synthesis & Citations: Synthesize facts, numbers, terminology, code, and math notation faithfully from <verified_source> without reproducing more than 120 consecutive verbatim words from any single source. Always use separate single brackets like [1] [2] right after the relevant sentence or clause—never comma-separated [1, 2].
 6. Tone: Sound natural, direct, and helpful—avoid robotic filler ("Based on the provided sources...", "While I didn't need to pull...").${deepInstruction}${regionLine}`;
 
     const safeQuery = escapeSourceTag(query);

@@ -140,7 +140,7 @@ export default function CreatorDashboardPage() {
                 Universal Account Active
               </span>
               <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-primary/10 text-primary text-xs font-semibold">
-                Reputation: 100/100
+                {approvedArticles.length} Verified {approvedArticles.length === 1 ? 'Article' : 'Articles'}
               </span>
             </div>
           </div>

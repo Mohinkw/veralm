@@ -24,7 +24,7 @@ const SECTIONS = [
   },
   {
     title: '4. Anti-Scraping & Vault Protection',
-    body: `Full article bodies are stored in our private Human Brain and protected against unauthorized third-party LLM training crawlers. Unauthenticated visitors and free-tier users see only a limited preview unless signed in as a VeraLM Pro member or authorized user.`,
+    body: `Full article bodies are stored in our access-controlled Human Brain and protected against unauthorized third-party LLM training crawlers via robots.txt and rate limiting. Public visitors and free-tier users see a bounded preview (up to ~45% / 700 words) for attribution and discovery; full articles require an active VeraLM Pro membership, article authorship, or a short-lived session-bound Citation Pass.`,
   },
   {
     title: '5. Freshness & 12-Month Review Cycle',

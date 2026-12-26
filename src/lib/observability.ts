@@ -20,6 +20,18 @@ export function parseSentryDsn(dsn: string): {
   }
 }
 
+const SENSITIVE_KEY_RE = /(?:tax|ssn|ein|account|iban|swift|password|secret|token|cookie|authorization|api.?key|email|phone|ip)/i;
+
+function scrubContext(obj: unknown, depth = 0): unknown {
+  if (depth > 4 || !obj || typeof obj !== 'object') return obj;
+  if (Array.isArray(obj)) return obj.map((v) => scrubContext(v, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+    out[k] = SENSITIVE_KEY_RE.test(k) ? '[REDACTED]' : scrubContext(v, depth + 1);
+  }
+  return out;
+}
+
 export async function captureServerException(
   error: unknown,
   context?: Record<string, unknown>
@@ -43,7 +55,7 @@ export async function captureServerException(
     exception: {
       values: [{ type: err.name, value: err.message }],
     },
-    extra: context || {},
+    extra: scrubContext(context || {}),
   });
 
   try {
@@ -54,6 +66,7 @@ export async function captureServerException(
         'X-Sentry-Auth': `Sentry sentry_version=7, sentry_key=${parsed.publicKey}, sentry_client=veralm/1.0`,
       },
       body: `${envelopeHeader}\n${itemHeader}\n${payload}`,
+      signal: AbortSignal.timeout(5_000),
     });
   } catch {
     // Avoid cascading failures from telemetry

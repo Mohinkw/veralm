@@ -59,6 +59,7 @@ export async function POST(request: NextRequest) {
             subject: `[VeraLM Contact] ${safeSubject} from ${name.replace(/[\r\n]+/g, ' ')}`,
             text: `Name: ${name}\nEmail: ${email}\nSubject: ${safeSubject}\n\n${message}`,
           }),
+          signal: AbortSignal.timeout(10_000),
         });
 
         if (res.ok) {

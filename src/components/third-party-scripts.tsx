@@ -104,13 +104,21 @@ export function DeferredAnalytics({
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const win = window as unknown as Record<string, unknown> & {
-      posthog?: { opt_out_capturing?: () => void; opt_in_capturing?: () => void };
+      gtag?: (...args: unknown[]) => void;
+      posthog?: { opt_out_capturing?: () => void; opt_in_capturing?: () => void; reset?: () => void };
     };
     if (!consented || user.isPro || user.isAdmin) {
       if (gaMeasurementId) {
         win[`ga-disable-${gaMeasurementId}`] = true;
       }
+      win.gtag?.('consent', 'update', {
+        analytics_storage: 'denied',
+        ad_storage: 'denied',
+        ad_user_data: 'denied',
+        ad_personalization: 'denied',
+      });
       win.posthog?.opt_out_capturing?.();
+      win.posthog?.reset?.();
     } else {
       if (gaMeasurementId) {
         win[`ga-disable-${gaMeasurementId}`] = false;

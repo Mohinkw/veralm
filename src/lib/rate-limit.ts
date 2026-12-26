@@ -112,6 +112,9 @@ export async function isRateLimited(
         return true;
       }
     }
+  } else if (options?.failClosedOnRedisError && process.env.NODE_ENV === 'production') {
+    console.error('[RateLimit] Upstash Redis env vars missing in production on fail-closed route.');
+    return true;
   }
 
   return checkInMemoryRateLimit(safeKey, Date.now(), RATE_LIMIT_WINDOW_MS, maxRequests);

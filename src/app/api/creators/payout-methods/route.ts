@@ -3,6 +3,7 @@ import { and, desc, eq } from 'drizzle-orm';
 import { isValidUuid, parseJsonObject, requireCreator } from '@/lib/auth/request';
 import { db } from '@/db/client';
 import { creatorPayoutMethods, creatorProfiles } from '@/db/schema';
+import { isRateLimited } from '@/lib/rate-limit';
 
 const ALLOWED_TYPES = new Set([
   'stripe_connect',
@@ -87,6 +88,10 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const auth = await requireCreator(request);
   if ('error' in auth) return auth.error;
+
+  if (await isRateLimited(`payout-methods:post:${auth.creatorId}`, 10, { failClosedOnRedisError: true })) {
+    return NextResponse.json({ error: 'Too many requests. Please wait a minute.' }, { status: 429 });
+  }
 
   const parsed = await parseJsonObject(request);
   if ('error' in parsed) return parsed.error;
@@ -181,6 +186,10 @@ export async function PATCH(request: NextRequest) {
   const auth = await requireCreator(request);
   if ('error' in auth) return auth.error;
 
+  if (await isRateLimited(`payout-methods:patch:${auth.creatorId}`, 15, { failClosedOnRedisError: true })) {
+    return NextResponse.json({ error: 'Too many requests. Please wait a minute.' }, { status: 429 });
+  }
+
   const parsed = await parseJsonObject(request);
   if ('error' in parsed) return parsed.error;
 
@@ -245,41 +254,50 @@ export async function DELETE(request: NextRequest) {
   const auth = await requireCreator(request);
   if ('error' in auth) return auth.error;
 
+  if (await isRateLimited(`payout-methods:del:${auth.creatorId}`, 15, { failClosedOnRedisError: true })) {
+    return NextResponse.json({ error: 'Too many requests. Please wait a minute.' }, { status: 429 });
+  }
+
   try {
     const methodId = request.nextUrl.searchParams.get('id') || '';
     if (!isValidUuid(methodId)) {
       return NextResponse.json({ error: 'Valid method ID is required.' }, { status: 400 });
     }
 
-    const [deleted] = await db
-      .delete(creatorPayoutMethods)
-      .where(
-        and(
-          eq(creatorPayoutMethods.id, methodId),
-          eq(creatorPayoutMethods.creatorId, auth.creatorId)
+    const deleted = await db.transaction(async (tx) => {
+      const [removed] = await tx
+        .delete(creatorPayoutMethods)
+        .where(
+          and(
+            eq(creatorPayoutMethods.id, methodId),
+            eq(creatorPayoutMethods.creatorId, auth.creatorId)
+          )
         )
-      )
-      .returning({ id: creatorPayoutMethods.id, wasDefault: creatorPayoutMethods.isDefault });
+        .returning({ id: creatorPayoutMethods.id, wasDefault: creatorPayoutMethods.isDefault });
+
+      if (!removed) return null;
+
+      if (removed.wasDefault) {
+        const [nextMethod] = await tx
+          .select({ id: creatorPayoutMethods.id })
+          .from(creatorPayoutMethods)
+          .where(eq(creatorPayoutMethods.creatorId, auth.creatorId))
+          .orderBy(desc(creatorPayoutMethods.createdAt))
+          .limit(1);
+
+        if (nextMethod) {
+          await tx
+            .update(creatorPayoutMethods)
+            .set({ isDefault: true, updatedAt: new Date() })
+            .where(eq(creatorPayoutMethods.id, nextMethod.id));
+        }
+      }
+
+      return removed;
+    });
 
     if (!deleted) {
       return NextResponse.json({ error: 'Payout method not found.' }, { status: 404 });
-    }
-
-    // Reassign default if the deleted method was active default
-    if (deleted.wasDefault) {
-      const [nextMethod] = await db
-        .select({ id: creatorPayoutMethods.id })
-        .from(creatorPayoutMethods)
-        .where(eq(creatorPayoutMethods.creatorId, auth.creatorId))
-        .orderBy(desc(creatorPayoutMethods.createdAt))
-        .limit(1);
-
-      if (nextMethod) {
-        await db
-          .update(creatorPayoutMethods)
-          .set({ isDefault: true, updatedAt: new Date() })
-          .where(eq(creatorPayoutMethods.id, nextMethod.id));
-      }
     }
 
     return NextResponse.json({ success: true });

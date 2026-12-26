@@ -49,9 +49,9 @@ function LoginFormContent() {
     }
 
     if (mode === 'recovery') {
-      if (newPassword.length < 6) {
+      if (newPassword.length < 8) {
         setIsLoading(false);
-        setError('Password must be at least 6 characters.');
+        setError('Password must be at least 8 characters.');
         return;
       }
       const { error: updateErr } = await supabase.auth.updateUser({ password: newPassword });
@@ -77,7 +77,10 @@ function LoginFormContent() {
     document.cookie = 'veralm_has_session=1; Path=/; Max-Age=2592000; SameSite=Lax';
     const rawRedirect = searchParams.get('redirect');
     const safeRedirect =
-      rawRedirect && rawRedirect.startsWith('/') && !rawRedirect.startsWith('//')
+      rawRedirect &&
+      rawRedirect.startsWith('/') &&
+      !rawRedirect.startsWith('//') &&
+      !rawRedirect.includes('\\')
         ? rawRedirect
         : '/';
     router.push(safeRedirect);
@@ -208,8 +211,8 @@ function LoginFormContent() {
                 <PasswordInput
                   id="recovery-password"
                   required
-                  minLength={6}
-                  placeholder="At least 6 characters"
+                  minLength={8}
+                  placeholder="At least 8 characters"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   className="h-9 text-sm"

@@ -22,11 +22,11 @@ declare global {
  * Renders nothing unless NEXT_PUBLIC_ADSENSE_CLIENT and a slot ID are configured on non-local hosts.
  */
 export function AdSlot({ slot, className = '', disabled = false }: AdSlotProps) {
-  const { user } = useAccount();
+  const { user, isLoading } = useAccount();
   const consent = useConsentState();
   const [isLocalHost, setIsLocalHost] = useState(true);
-  const client = process.env.NEXT_PUBLIC_ADSENSE_CLIENT || 'ca-pub-7274262727880951';
-  const resolvedSlot = slot || process.env.NEXT_PUBLIC_ADSENSE_CHAT_SLOT || '7463086149';
+  const client = process.env.NEXT_PUBLIC_ADSENSE_CLIENT || '';
+  const resolvedSlot = slot || process.env.NEXT_PUBLIC_ADSENSE_CHAT_SLOT || '';
   const pushedRef = useRef(false);
 
   useEffect(() => {
@@ -35,8 +35,16 @@ export function AdSlot({ slot, className = '', disabled = false }: AdSlotProps) 
     }
   }, []);
 
+  // Wait for auth status (`!isLoading`) so Pro/Admin users never trigger AdSense calls (VLM-6-03)
   const shouldHide =
-    isLocalHost || !client || !resolvedSlot || disabled || user.isPro || user.isAdmin || !consent.advertising;
+    isLocalHost ||
+    isLoading ||
+    !client ||
+    !resolvedSlot ||
+    disabled ||
+    user.isPro ||
+    user.isAdmin ||
+    !consent.advertising;
 
   useEffect(() => {
     if (shouldHide || pushedRef.current) return;

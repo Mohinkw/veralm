@@ -1,11 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { db } from '@/db/client';
-import { articles, auditLog, categories, creatorProfiles } from '@/db/schema';
+import { articles, auditLog, categories, creatorProfiles, licensingAgreements } from '@/db/schema';
 import { requireAdmin } from './auth';
 import { isValidUuid } from '@/lib/auth/request';
-import { deleteArticleEmbeddings, processArticleEmbeddings } from '@/lib/ai';
-import { inngest } from '@/inngest/client';
+import { deleteArticleEmbeddings } from '@/lib/ai';
+import { dispatchArticleEmbedding } from '@/inngest/dispatch';
+import {
+  CREATOR_LICENSING_AGREEMENT_VERSION,
+  getCanonicalAgreementSha256,
+} from '@/lib/legal/agreement';
 
 export async function reviewArticle(
   request: NextRequest,
@@ -38,7 +42,11 @@ export async function reviewArticle(
 
     const updated = await db.transaction(async (tx) => {
       const [prior] = await tx
-        .select({ status: articles.status, approvedAt: articles.approvedAt })
+        .select({
+          status: articles.status,
+          approvedAt: articles.approvedAt,
+          creatorId: articles.creatorId,
+        })
         .from(articles)
         .where(
           and(
@@ -49,7 +57,30 @@ export async function reviewArticle(
         )
         .limit(1);
 
-      if (!prior) return null;
+      if (!prior) return { status: 'not_found' as const };
+
+      // Enforce active canonical Creator Licensing Agreement before approving article into RAG (VLM-4-02)
+      let activeAgreementId: string | null = null;
+      if (action === 'approve') {
+        const [agreement] = await tx
+          .select({ id: licensingAgreements.id })
+          .from(licensingAgreements)
+          .where(
+            and(
+              eq(licensingAgreements.creatorId, prior.creatorId),
+              eq(licensingAgreements.isCurrent, true),
+              isNull(licensingAgreements.revokedAt),
+              eq(licensingAgreements.agreementVersion, CREATOR_LICENSING_AGREEMENT_VERSION),
+              eq(licensingAgreements.agreementTextHash, getCanonicalAgreementSha256())
+            )
+          )
+          .limit(1);
+
+        if (!agreement) {
+          return { status: 'missing_agreement' as const };
+        }
+        activeAgreementId = agreement.id;
+      }
 
       const [article] = await tx
         .update(articles)
@@ -59,6 +90,7 @@ export async function reviewArticle(
           lastReviewedAt: new Date(),
           approvedAt: action === 'approve' ? (prior.approvedAt ?? new Date()) : null,
           licensingStatus: action === 'approve' ? 'active' : 'pending',
+          ...(activeAgreementId ? { licensingAgreementId: activeAgreementId } : {}),
           rejectionReason: action === 'reject' ? (notes as string).trim() : null,
           revisionInstructions: action === 'request_revision' ? (notes as string).trim() : null,
           updatedAt: new Date(),
@@ -79,7 +111,7 @@ export async function reviewArticle(
           versionNumber: articles.versionNumber,
         });
 
-      if (!article) return null;
+      if (!article) return { status: 'not_found' as const };
 
       if (action === 'approve' && prior.status !== 'approved') {
         await tx
@@ -101,15 +133,23 @@ export async function reviewArticle(
         afterState: { status },
       });
 
-      return article;
+      return { status: 'ok' as const, article };
     });
 
-    if (!updated) {
+    if (updated.status === 'missing_agreement') {
+      return NextResponse.json(
+        { error: 'Creator has not accepted the current Licensing Agreement version.' },
+        { status: 409 }
+      );
+    }
+
+    if (updated.status !== 'ok') {
       return NextResponse.json(
         { error: 'Article not found or no longer awaiting review.' },
         { status: 409 }
       );
     }
+    const approvedArticle = updated.article;
 
     // Keep vector embeddings synchronized with editorial decisions
     if (action === 'approve') {
@@ -119,23 +159,23 @@ export async function reviewArticle(
           categoryName: categories.name,
         })
         .from(creatorProfiles)
-        .leftJoin(categories, updated.categoryId ? eq(categories.id, updated.categoryId) : sql`false`)
-        .where(eq(creatorProfiles.id, updated.creatorId))
+        .leftJoin(
+          categories,
+          approvedArticle.categoryId ? eq(categories.id, approvedArticle.categoryId) : sql`false`
+        )
+        .where(eq(creatorProfiles.id, approvedArticle.creatorId))
         .limit(1);
 
-      await processArticleEmbeddings(updated.id, updated.content, {
-        title: updated.title,
+      await dispatchArticleEmbedding(approvedArticle.id, approvedArticle.content, {
+        title: approvedArticle.title,
         authorName: metaRow?.authorName,
         categoryName: metaRow?.categoryName,
-        articleVersion: updated.versionNumber,
-      }).catch(async (err) => {
-        console.warn('[Admin Review] Embedding failed, enqueueing retry:', err);
-        await inngest
-          .send({ name: 'article/approved', data: { articleId: updated.id } })
-          .catch(() => null);
+        articleVersion: approvedArticle.versionNumber,
+      }).catch((err) => {
+        console.warn('[Admin Review] Embedding dispatch warning:', err);
       });
     } else {
-      await deleteArticleEmbeddings(updated.id).catch((err) => {
+      await deleteArticleEmbeddings(approvedArticle.id).catch((err) => {
         console.warn('[Admin Review] Embedding cleanup warning:', err);
       });
     }

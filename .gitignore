@@ -52,3 +52,8 @@ marketing/**/raw/
 marketing/**/*.mp4
 marketing/**/*.webm
 marketing/**/*.mp3
+
+# Local audit scratch files
+veralm-audit.zip
+veralm-audit-code.txt
+BUG_AUDIT_PROMPT.md

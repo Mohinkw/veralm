@@ -20,6 +20,17 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
  * email verification link (avoiding unauthenticated auth.users squatting and email enumeration).
  */
 export async function POST(request: NextRequest) {
+  // Handle confirmation form POST from GET verification landing page (VLM-10-01)
+  const contentType = request.headers.get('content-type') || '';
+  if (contentType.includes('application/x-www-form-urlencoded') || contentType.includes('multipart/form-data')) {
+    const form = await request.formData();
+    const token = String(form.get('token') || '').trim();
+    if (!/^[0-9a-f]{64}$/i.test(token)) {
+      return NextResponse.json({ error: 'Invalid or expired verification token.' }, { status: 400 });
+    }
+    return executeCreatorVerification(token, request);
+  }
+
   const ip = extractClientIp(request);
   if (await isRateLimited(`apply:ip:${ip}`, 5, { failClosedOnRedisError: true })) {
     return NextResponse.json(
@@ -49,6 +60,18 @@ export async function POST(request: NextRequest) {
 
     if (!fullName || !EMAIL_RE.test(email) || !country || !bio || !primaryCategory || !qualifications) {
       return NextResponse.json({ error: 'All required fields must be filled out validly.' }, { status: 400 });
+    }
+
+    // Per-email cooldown prevents rotating-IP Resend inbox bombing (VLM-10-01)
+    const emailHash = crypto.createHash('sha256').update(email).digest('hex').slice(0, 24);
+    if (await isRateLimited(`apply:email:${emailHash}`, 2, { failClosedOnRedisError: true })) {
+      return NextResponse.json(
+        {
+          success: true,
+          message: 'Application received. Check your email to verify your address and complete onboarding.',
+        },
+        { status: 201 }
+      );
     }
     if (!agreedToTerms || !agreedToLicensing) {
       return NextResponse.json({ error: 'Must agree to Terms of Service and Licensing Agreement.' }, { status: 400 });
@@ -147,14 +170,10 @@ export async function POST(request: NextRequest) {
   }
 }
 
-/**
- * GET /api/creators/apply?token=...
- * Verifies email ownership, invites the creator via Supabase inviteUserByEmail, and provisions profile.
- */
-export async function GET(request: NextRequest) {
-  const token = request.nextUrl.searchParams.get('token')?.trim() || '';
-  if (!/^[0-9a-f]{64}$/i.test(token)) {
-    return NextResponse.json({ error: 'Invalid or expired verification token.' }, { status: 400 });
+async function executeCreatorVerification(token: string, request: NextRequest) {
+  const ip = extractClientIp(request);
+  if (await isRateLimited(`apply-verify:ip:${ip}`, 20, { failClosedOnRedisError: true })) {
+    return NextResponse.json({ error: 'Too many verification attempts. Please wait a minute.' }, { status: 429 });
   }
 
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
@@ -162,6 +181,23 @@ export async function GET(request: NextRequest) {
   const siteUrl = getSiteUrl();
 
   let claimedAppId: string | null = null;
+  const rollbackClaim = async () => {
+    if (!claimedAppId) return;
+    try {
+      await db
+        .update(creatorApplications)
+        .set({ status: 'pending_verification' })
+        .where(
+          and(
+            eq(creatorApplications.id, claimedAppId),
+            eq(creatorApplications.status, 'processing')
+          )
+        );
+    } catch (rbErr) {
+      console.error('[Creator Apply Verify] Rollback error:', rbErr);
+    }
+  };
+
   try {
     const [app] = await db
       .update(creatorApplications)
@@ -189,18 +225,21 @@ export async function GET(request: NextRequest) {
 
     if (existingUser) {
       if (existingUser.is_active === false) {
-        await db
-          .update(creatorApplications)
-          .set({ status: 'pending_verification' })
-          .where(eq(creatorApplications.id, app.id));
+        await rollbackClaim();
         return NextResponse.json({ error: 'Account is suspended.' }, { status: 403 });
       }
 
       const { data: currentProfile } = await supabase
         .from('creator_profiles')
-        .select('slug')
+        .select('slug, is_active')
         .eq('user_id', existingUser.id)
         .maybeSingle();
+
+      if (currentProfile && currentProfile.is_active === false) {
+        await rollbackClaim();
+        return NextResponse.json({ error: 'Creator account is suspended.' }, { status: 403 });
+      }
+
       const slugBase = generateSlug(app.fullName) || 'creator';
       const slug = currentProfile?.slug || `${slugBase}-${existingUser.id.slice(0, 8)}`;
 
@@ -227,6 +266,7 @@ export async function GET(request: NextRequest) {
 
       if (profileErr || !existingProfile) {
         console.error('[Creator Apply Verify] Profile upsert error:', profileErr);
+        await rollbackClaim();
         return NextResponse.json({ error: 'Unable to provision creator profile.' }, { status: 500 });
       }
 
@@ -247,6 +287,7 @@ export async function GET(request: NextRequest) {
 
       if (agreeErr) {
         console.error('[Creator Apply Verify] Agreement insert error:', agreeErr);
+        await rollbackClaim();
         return NextResponse.json({ error: 'Unable to record creator licensing agreement.' }, { status: 500 });
       }
 
@@ -254,7 +295,7 @@ export async function GET(request: NextRequest) {
         .update(creatorApplications)
         .set({ status: 'completed', verifiedAt: now })
         .where(eq(creatorApplications.id, app.id));
-      return NextResponse.redirect(`${siteUrl}/login?verified=1`);
+      return NextResponse.redirect(`${siteUrl}/login?verified=1`, 303);
     }
 
     const { data: invited, error: inviteErr } = await supabase.auth.admin.inviteUserByEmail(app.email, {
@@ -264,6 +305,7 @@ export async function GET(request: NextRequest) {
 
     if (inviteErr || !invited.user) {
       console.error('[Creator Apply Verify] Invite error:', inviteErr);
+      await rollbackClaim();
       return NextResponse.json({ error: 'Unable to complete creator invitation.' }, { status: 500 });
     }
 
@@ -277,6 +319,7 @@ export async function GET(request: NextRequest) {
     );
     if (userErr) {
       console.error('[Creator Apply Verify] User upsert error:', userErr);
+      await rollbackClaim();
       return NextResponse.json({ error: 'Unable to provision creator user.' }, { status: 500 });
     }
 
@@ -304,6 +347,7 @@ export async function GET(request: NextRequest) {
 
     if (newProfileErr || !profile) {
       console.error('[Creator Apply Verify] New profile upsert error:', newProfileErr);
+      await rollbackClaim();
       return NextResponse.json({ error: 'Unable to provision creator profile.' }, { status: 500 });
     }
 
@@ -317,6 +361,7 @@ export async function GET(request: NextRequest) {
     });
     if (newAgreeErr) {
       console.error('[Creator Apply Verify] New agreement insert error:', newAgreeErr);
+      await rollbackClaim();
       return NextResponse.json({ error: 'Unable to record creator licensing agreement.' }, { status: 500 });
     }
 
@@ -325,9 +370,44 @@ export async function GET(request: NextRequest) {
       .set({ status: 'completed', verifiedAt: now })
       .where(eq(creatorApplications.id, app.id));
 
-    return NextResponse.redirect(`${siteUrl}/login?invited=1`);
+    return NextResponse.redirect(`${siteUrl}/login?invited=1`, 303);
   } catch (err) {
-    console.error('[Creator Apply GET] Error:', err);
+    console.error('[Creator Apply Verify] Error:', err);
+    await rollbackClaim();
     return NextResponse.json({ error: 'Verification failed.' }, { status: 500 });
   }
+}
+
+/**
+ * GET /api/creators/apply?token=...
+ * Renders a safe confirmation button (POST) so email link prefetchers (SafeLinks, Mimecast)
+ * cannot consume the single-use verification token automatically (VLM-10-01).
+ */
+export async function GET(request: NextRequest) {
+  const token = request.nextUrl.searchParams.get('token')?.trim() || '';
+  if (!/^[0-9a-f]{64}$/i.test(token)) {
+    return NextResponse.json({ error: 'Invalid or expired verification token.' }, { status: 400 });
+  }
+
+  const html = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Confirm VeraLM Creator Application</title></head>
+<body style="font-family:system-ui,sans-serif;background:#0a0a0b;color:#f4f4f5;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;">
+  <main style="max-width:420px;width:100%;background:#18181b;border:1px solid #27272a;border-radius:16px;padding:32px;text-align:center;">
+    <h1 style="font-size:20px;margin:0 0 12px;">Confirm Your Creator Email</h1>
+    <p style="font-size:14px;color:#a1a1aa;line-height:1.5;margin:0 0 24px;">Click below to verify your email address and activate your VeraLM Creator account.</p>
+    <form method="POST" action="/api/creators/apply">
+      <input type="hidden" name="token" value="${token}" />
+      <button type="submit" style="background:#10b981;color:#052e16;font-weight:600;border:none;border-radius:10px;padding:12px 24px;font-size:14px;cursor:pointer;width:100%;">Complete Verification</button>
+    </form>
+  </main>
+</body>
+</html>`;
+  return new NextResponse(html, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'private, no-store',
+    },
+  });
 }

@@ -1,17 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { desc, eq } from 'drizzle-orm';
+import { desc, eq, or, sql } from 'drizzle-orm';
 import { db } from '@/db/client';
 import {
   apiCreditTransactions,
   apiKeys,
   articleRatings,
   articles,
+  contactSubmissions,
   conversationMessages,
   conversations,
+  creatorApplications,
   creatorEarnings,
   creatorPayoutMethods,
   creatorProfiles,
+  licensingAgreements,
   searchQueries,
+  sharedAnswers,
   users,
 } from '@/db/schema';
 import { requireUser } from '@/lib/auth/request';
@@ -63,6 +67,11 @@ export async function GET(request: NextRequest) {
         country: creatorProfiles.country,
         websiteUrl: creatorProfiles.websiteUrl,
         primaryCategories: creatorProfiles.primaryCategories,
+        qualifications: creatorProfiles.qualifications,
+        verifiedDomain: creatorProfiles.verifiedDomain,
+        verificationBadges: creatorProfiles.verificationBadges,
+        socialLinks: creatorProfiles.socialLinks,
+        paymentEmail: creatorProfiles.paymentEmail,
         reputationTier: creatorProfiles.reputationTier,
         taxCountry: creatorProfiles.taxCountry,
         taxId: creatorProfiles.taxId,
@@ -72,13 +81,19 @@ export async function GET(request: NextRequest) {
       .where(eq(creatorProfiles.userId, auth.user.id))
       .limit(1);
 
+    const userEmail = (account?.email || auth.user.email || '').trim().toLowerCase();
+
     const [
       userArticles,
       userEarnings,
       userPayoutMethods,
+      userAgreements,
       userConversations,
       userConvMessages,
       userSearchQueries,
+      userSharedAnswers,
+      userApplications,
+      userContactSubmissions,
       userApiKeys,
       userWalletTxs,
       userRatings,
@@ -122,6 +137,18 @@ export async function GET(request: NextRequest) {
             .from(creatorPayoutMethods)
             .where(eq(creatorPayoutMethods.creatorId, profile.id))
         : Promise.resolve([]),
+      profile
+        ? db
+            .select({
+              id: licensingAgreements.id,
+              agreementVersion: licensingAgreements.agreementVersion,
+              agreedAt: licensingAgreements.agreedAt,
+              isCurrent: licensingAgreements.isCurrent,
+              revokedAt: licensingAgreements.revokedAt,
+            })
+            .from(licensingAgreements)
+            .where(eq(licensingAgreements.creatorId, profile.id))
+        : Promise.resolve([]),
       db
         .select({
           id: conversations.id,
@@ -147,7 +174,9 @@ export async function GET(request: NextRequest) {
       db
         .select({
           id: searchQueries.id,
+          sessionId: searchQueries.sessionId,
           queryText: searchQueries.queryText,
+          responseText: searchQueries.responseText,
           userRating: searchQueries.userRating,
           createdAt: searchQueries.createdAt,
         })
@@ -156,6 +185,41 @@ export async function GET(request: NextRequest) {
         .orderBy(desc(searchQueries.createdAt))
         .limit(pageLimit + 1)
         .offset(pageOffset),
+      db
+        .select({
+          id: sharedAnswers.id,
+          slug: sharedAnswers.slug,
+          queryText: sharedAnswers.queryText,
+          answerText: sharedAnswers.answerText,
+          createdAt: sharedAnswers.createdAt,
+        })
+        .from(sharedAnswers)
+        .where(eq(sharedAnswers.createdBy, auth.user.id)),
+      userEmail
+        ? db
+            .select({
+              id: creatorApplications.id,
+              fullName: creatorApplications.fullName,
+              country: creatorApplications.country,
+              bio: creatorApplications.bio,
+              qualifications: creatorApplications.qualifications,
+              status: creatorApplications.status,
+              createdAt: creatorApplications.createdAt,
+            })
+            .from(creatorApplications)
+            .where(sql`LOWER(${creatorApplications.email}) = LOWER(${userEmail})`)
+        : Promise.resolve([]),
+      userEmail
+        ? db
+            .select({
+              id: contactSubmissions.id,
+              subject: contactSubmissions.subject,
+              message: contactSubmissions.message,
+              createdAt: contactSubmissions.createdAt,
+            })
+            .from(contactSubmissions)
+            .where(sql`LOWER(${contactSubmissions.email}) = LOWER(${userEmail})`)
+        : Promise.resolve([]),
       db
         .select({
           id: apiKeys.id,
@@ -187,7 +251,12 @@ export async function GET(request: NextRequest) {
           createdAt: articleRatings.createdAt,
         })
         .from(articleRatings)
-        .where(eq(articleRatings.userId, auth.user.id)),
+        .where(
+          or(
+            eq(articleRatings.userId, auth.user.id),
+            eq(articleRatings.raterKey, `user:${auth.user.id}`)
+          )
+        ),
     ]);
 
     const safeProfile = profile
@@ -199,6 +268,11 @@ export async function GET(request: NextRequest) {
           country: profile.country,
           websiteUrl: profile.websiteUrl,
           primaryCategories: profile.primaryCategories,
+          qualifications: profile.qualifications,
+          verifiedDomain: profile.verifiedDomain,
+          verificationBadges: profile.verificationBadges,
+          socialLinks: profile.socialLinks,
+          paymentEmail: profile.paymentEmail ? maskPayoutId(profile.paymentEmail) : null,
           reputationTier: profile.reputationTier,
           taxCountry: profile.taxCountry,
           hasTaxIdOnFile: Boolean(profile.taxId),
@@ -232,9 +306,13 @@ export async function GET(request: NextRequest) {
         })),
         articles: userArticles,
         earnings: userEarnings,
+        licensingAgreements: userAgreements,
         conversations: userConversations,
         conversationMessages: userConvMessages.slice(0, pageLimit),
         searchQueries: userSearchQueries.slice(0, pageLimit),
+        sharedAnswers: userSharedAnswers,
+        creatorApplications: userApplications,
+        contactSubmissions: userContactSubmissions,
         apiKeys: userApiKeys,
         walletTransactions: userWalletTxs.slice(0, pageLimit),
         articleRatings: userRatings,

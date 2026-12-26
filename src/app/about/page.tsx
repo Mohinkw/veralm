@@ -43,7 +43,7 @@ export default function AboutPage() {
               <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">Pillar 1</span>
               <h3 className="text-xl font-bold mt-1 mb-3">Publisher Network</h3>
               <p className="text-sm text-muted-foreground leading-relaxed mb-6">
-                Expert creators and niche bloggers submit original, high-value articles. Every submission undergoes automated plagiarism checks, AI-detection tests, and editorial quality scoring.
+                Expert creators and niche bloggers submit original, high-value articles. Every submission undergoes automated AI-authorship screening and editorial quality review.
               </p>
               <ul className="text-xs space-y-2 text-foreground/80">
                 <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-green-500" /> Non-exclusive AI model licensing</li>
@@ -59,7 +59,7 @@ export default function AboutPage() {
               <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">Pillar 2</span>
               <h3 className="text-xl font-bold mt-1 mb-3">Private Human Brain</h3>
               <p className="text-sm text-muted-foreground leading-relaxed mb-6">
-                Approved articles are stored in an encrypted vault. High-dimensional vector embeddings allow our RAG engine to semantically retrieve verified knowledge chunks without exposing raw texts to scrapers.
+                Approved articles are stored in our access-controlled Human Brain with database encryption at rest and Row-Level Security. High-dimensional vector embeddings allow our RAG engine to semantically retrieve verified knowledge chunks while protecting full articles from bulk scraping.
               </p>
               <ul className="text-xs space-y-2 text-foreground/80">
                 <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-green-500" /> Zero unauthorized web-scraping</li>
@@ -185,7 +185,7 @@ export default function AboutPage() {
             {[
               {
                 q: "How does VeraLM protect my article from unauthorized copying?",
-                a: "Public visitors and unauthenticated crawlers see only metadata and short verified excerpts. Full article bodies are protected behind temporary Citation Passes for cited answers or active VeraLM Pro memberships."
+                a: "Public visitors see only metadata and a bounded preview (up to ~45% / 700 words) for discovery and attribution. Full article bodies are protected behind short-lived session-bound Citation Passes for cited answers or active VeraLM Pro memberships, and AI training crawlers are blocked via robots.txt."
               },
               {
                 q: "What types of articles qualify for the Human Brain?",

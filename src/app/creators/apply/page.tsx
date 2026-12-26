@@ -10,18 +10,21 @@ import { cn } from '@/lib/utils';
 
 const categories = [
   'Technology',
+  'Business',
+  'Education',
   'Personal Finance',
   'Health & Wellness',
-  'Travel',
-  'Food & Cooking',
-  'Business',
   'Science',
-  'Education',
-  'Legal & Compliance',
-  'Engineering & Architecture',
-  'Sustainability & Energy',
-  'Career & Leadership',
-  'Real Estate & Housing',
+  'Engineering & Math',
+  'Law & Policy',
+  'History & Society',
+  'Arts & Design',
+  'Food & Cooking',
+  'Travel',
+  'Home & Lifestyle',
+  'Sports & Fitness',
+  'Careers & Workplace',
+  'Gaming & Entertainment',
 ];
 
 export default function CreatorApplyPage() {

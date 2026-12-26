@@ -28,11 +28,11 @@ const SECTIONS = [
   },
   {
     title: '5. Revenue Pool & Creator Payouts',
-    body: `VeraLM allocates up to 90% of net revenue (gross ad and Pro subscription revenue minus direct AI inference and server/database expenses, retaining a 10% platform fee) to the Creator Royalty Pool. Royalties are distributed monthly based on verified query citations once a creator's accrued balance reaches the $50.00 USD minimum payout threshold.`,
+    body: `VeraLM allocates up to 90% of net revenue (gross ad, Pro subscription, and API revenue minus infrastructure, AI inference, payment processing, and verification costs, retaining a 10% platform fee) to the Creator Royalty Pool. Royalties are distributed monthly based on verified query citations and ad attribution once a creator's accrued balance reaches the $50.00 USD minimum payout threshold.`,
   },
   {
     title: '6. VeraLM Pro Subscriptions & Refunds',
-    body: `VeraLM Pro subscriptions are billed monthly or annually via Polar.sh (our Merchant of Record) and renew automatically unless canceled prior to the renewal date. EU and UK consumers retain any mandatory statutory 14-day withdrawal/cooling-off rights applicable to digital services under local consumer law.`,
+    body: `VeraLM Pro subscriptions and API credit top-ups are billed monthly, annually, or pay-as-you-go via Polar.sh or Stripe and renew automatically unless canceled prior to the renewal date. EU and UK consumers retain any mandatory statutory 14-day withdrawal/cooling-off rights applicable to digital services under local consumer law.`,
   },
   {
     title: '7. Acceptable Use & Anti-Scraping',

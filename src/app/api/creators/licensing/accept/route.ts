@@ -1,4 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { and, eq } from 'drizzle-orm';
+import { db } from '@/db/client';
+import { creatorProfiles, licensingAgreements, users } from '@/db/schema';
 import { parseJsonObject, requireUser } from '@/lib/auth/request';
 import { extractClientIp, isRateLimited, toValidInet } from '@/lib/rate-limit';
 import { generateSlug } from '@/lib/utils';
@@ -51,6 +54,10 @@ export async function POST(request: NextRequest) {
   const auth = await requireUser(request);
   if ('error' in auth) return auth.error;
 
+  if (await isRateLimited(`licensing:user:${auth.user.id}`, 10, { failClosedOnRedisError: true })) {
+    return NextResponse.json({ error: 'Too many requests. Please wait a minute.' }, { status: 429 });
+  }
+
   const parsed = await parseJsonObject(request);
   if ('error' in parsed) return parsed.error;
 
@@ -62,75 +69,82 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const now = new Date().toISOString();
+    const now = new Date();
     const ip = extractClientIp(request);
     const cleanIp = toValidInet(ip);
     const userAgent = (request.headers.get('user-agent') || 'unknown').slice(0, 500);
 
-    await auth.db.from('users').upsert(
-      {
-        id: auth.user.id,
-        email: auth.user.email || `${auth.user.id}@veralm.user`,
-        role: 'creator',
-        is_active: true,
-      },
-      { onConflict: 'id', ignoreDuplicates: true }
-    );
-
-    let { data: profile } = await auth.db
-      .from('creator_profiles')
-      .select('id')
-      .eq('user_id', auth.user.id)
-      .maybeSingle();
-
-    if (!profile) {
-      const displayName =
-        auth.user.fullName ||
-        (auth.user.email ? auth.user.email.split('@')[0] : 'Creator');
-      const slug = `${generateSlug(displayName) || 'creator'}-${auth.user.id.slice(0, 8)}`;
-
-      const { data: createdProfile, error: profileErr } = await auth.db
-        .from('creator_profiles')
-        .insert({
-          user_id: auth.user.id,
-          display_name: displayName,
-          slug,
-          agreed_to_terms_at: now,
-          onboarding_completed: true,
+    const txOutcome = await db.transaction(async (tx) => {
+      await tx
+        .insert(users)
+        .values({
+          id: auth.user.id,
+          email: auth.user.email || `${auth.user.id}@veralm.user`,
+          role: 'creator',
+          isActive: true,
         })
-        .select('id')
-        .single();
+        .onConflictDoNothing();
 
-      if (profileErr || !createdProfile) {
-        console.error('[Licensing POST] Profile creation error:', profileErr);
-        return NextResponse.json({ error: 'Unable to initialize creator profile.' }, { status: 500 });
+      let [profile] = await tx
+        .select({ id: creatorProfiles.id, isActive: creatorProfiles.isActive })
+        .from(creatorProfiles)
+        .where(eq(creatorProfiles.userId, auth.user.id))
+        .for('update')
+        .limit(1);
+
+      if (profile && !profile.isActive) {
+        return { suspended: true as const };
       }
-      profile = createdProfile;
-    } else {
-      await auth.db
-        .from('creator_profiles')
-        .update({ agreed_to_terms_at: now, onboarding_completed: true })
-        .eq('id', profile.id);
-    }
 
-    await auth.db
-      .from('licensing_agreements')
-      .update({ is_current: false })
-      .eq('creator_id', profile.id)
-      .eq('is_current', true);
+      if (!profile) {
+        const displayName =
+          auth.user.fullName ||
+          (auth.user.email ? auth.user.email.split('@')[0] : 'Creator');
+        const slug = `${generateSlug(displayName) || 'creator'}-${auth.user.id.slice(0, 8)}`;
 
-    const { error: insertErr } = await auth.db.from('licensing_agreements').insert({
-      creator_id: profile.id,
-      agreement_version: CREATOR_LICENSING_AGREEMENT_VERSION,
-      agreement_text_hash: getCanonicalAgreementSha256(),
-      ip_address: cleanIp,
-      user_agent: userAgent,
-      is_current: true,
+        const [createdProfile] = await tx
+          .insert(creatorProfiles)
+          .values({
+            userId: auth.user.id,
+            displayName,
+            slug,
+            agreedToTermsAt: now,
+            onboardingCompleted: true,
+          })
+          .returning({ id: creatorProfiles.id, isActive: creatorProfiles.isActive });
+
+        profile = createdProfile;
+      } else {
+        await tx
+          .update(creatorProfiles)
+          .set({ agreedToTermsAt: now, onboardingCompleted: true, updatedAt: now })
+          .where(eq(creatorProfiles.id, profile.id));
+      }
+
+      await tx
+        .update(licensingAgreements)
+        .set({ isCurrent: false })
+        .where(
+          and(
+            eq(licensingAgreements.creatorId, profile.id),
+            eq(licensingAgreements.isCurrent, true)
+          )
+        );
+
+      await tx.insert(licensingAgreements).values({
+        creatorId: profile.id,
+        agreementVersion: CREATOR_LICENSING_AGREEMENT_VERSION,
+        agreementTextHash: getCanonicalAgreementSha256(),
+        ipAddress: cleanIp,
+        userAgent,
+        isCurrent: true,
+      });
+
+      return { suspended: false as const };
     });
 
-    if (insertErr) {
-      console.error('[Licensing POST] Insert error:', insertErr);
-      return NextResponse.json({ error: 'Failed to record licensing agreement.' }, { status: 500 });
+    if (txOutcome.suspended) {
+      return NextResponse.json({ error: 'Creator account is suspended.' }, { status: 403 });
     }
 
     return NextResponse.json({

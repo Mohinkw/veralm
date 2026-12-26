@@ -163,8 +163,8 @@ export default function RegisterPage() {
               <PasswordInput
                 id="reg-password"
                 required
-                minLength={6}
-                placeholder="Create a password (min 6 chars)"
+                minLength={8}
+                placeholder="Create a password (min 8 chars)"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 className="h-9 text-sm"

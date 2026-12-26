@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { and, eq, gte, lt, or, sql } from 'drizzle-orm';
 import { db } from '@/db/client';
 import { apiCreditTransactions, apiKeys, users } from '@/db/schema';
-import { extractClientIp, toValidInet } from '@/lib/rate-limit';
+import { extractClientIp, isRateLimited, toValidInet } from '@/lib/rate-limit';
 
 export type ApiScope = 'ground:read' | 'chat:write' | 'mcp:read';
 
@@ -79,8 +79,19 @@ export async function authenticateAndMeterApiKey(
     };
   }
 
-  const keyHash = crypto.createHash('sha256').update(rawKey).digest('hex');
   const clientIp = extractClientIp(request);
+
+  // Pre-auth IP rate limit protects PostgreSQL connection pool from bogus vlm_live_ floods (VLM-2-01)
+  if (await isRateLimited(`api-key:ip:${clientIp}`, 120, { failClosedOnRedisError: true })) {
+    return {
+      error: NextResponse.json(
+        { error: 'Too many API requests from this IP. Please slow down.' },
+        { status: 429, headers: { 'Retry-After': '60' } }
+      ),
+    };
+  }
+
+  const keyHash = crypto.createHash('sha256').update(rawKey).digest('hex');
   const now = new Date();
   const currentHourStart = new Date(Math.floor(now.getTime() / (60 * 60 * 1000)) * 60 * 60 * 1000);
   const nextMonthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));

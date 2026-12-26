@@ -104,11 +104,14 @@ export default function CreatorEarningsPage() {
   }, [authLoading, user.id]);
 
   const totalEarnings = articles.reduce((sum, a) => sum + (Number(a.total_earnings_attributed) || 0), 0);
+  const unpaidLedgerTotal = earningsHistory
+    .filter((row) => row.status !== 'paid' && row.status !== 'disputed')
+    .reduce((sum, row) => sum + (Number(row.creatorNetEarnings) || 0), 0);
   const totalCitations = articles.reduce((sum, a) => sum + (a.total_query_contributions || 0), 0);
   const displayName = user.name || user.email?.split('@')[0] || 'Creator';
 
   const earningsSummary = {
-    currentUnpaid: totalEarnings,
+    currentUnpaid: earningsHistory.length > 0 ? unpaidLedgerTotal : totalEarnings,
     nextPayoutDate: '1st of next month',
     minimumPayoutThreshold: summary.minimumPayout,
     lifetimePaid: summary.lifetimePaid,

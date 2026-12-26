@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
-import { inngest } from '@/inngest/client';
+import { dispatchArticleEmbedding } from '@/inngest/dispatch';
 import { currentAgreementId, isValidUuid, parseJsonObject, requireCreator } from '@/lib/auth/request';
 import { generateSlug } from '@/lib/utils';
-import { processArticleEmbeddings } from '@/lib/ai';
 import { executeRawSQL } from '@/db/client';
 import { auditArticleSubmission } from '@/lib/ai-detector';
 import { getRateLimitKey, isRateLimited } from '@/lib/rate-limit';
@@ -102,6 +101,19 @@ export async function POST(request: NextRequest) {
     let verdictStr: string = 'draft';
 
     if (statusArg !== 'draft') {
+      const trustRes = await executeRawSQL(
+        `SELECT reputation_tier, identity_verified FROM creator_profiles WHERE id = $1 LIMIT 1`,
+        [auth.creatorId]
+      );
+      const trustRow = trustRes?.rows?.[0] as
+        | { reputation_tier?: string; identity_verified?: boolean }
+        | undefined;
+      // Require verified/established creator status for zero-touch auto-approval; new creators undergo editorial review (VLM-4-03)
+      const isTrustedCreator =
+        trustRow?.identity_verified === true ||
+        trustRow?.reputation_tier === 'established' ||
+        trustRow?.reputation_tier === 'expert';
+
       const audit = await auditArticleSubmission(rawTitle, rawContent);
       qualityScoreStr = audit.compositeQualityScore.toFixed(2);
       originalityScoreStr = audit.originalityScore.toFixed(2);
@@ -110,7 +122,7 @@ export async function POST(request: NextRequest) {
       auditSignals = audit.flaggedSignals;
       verdictStr = audit.verdict;
 
-      if (audit.verdict === 'approved') {
+      if (audit.verdict === 'approved' && isTrustedCreator) {
         finalStatus = 'approved';
       } else if (audit.verdict === 'revision_requested') {
         finalStatus = 'requires_revision';
@@ -130,10 +142,11 @@ export async function POST(request: NextRequest) {
       INSERT INTO articles (
         creator_id, category_id, title, slug, content, content_format, excerpt,
         word_count, tags, author_notes, target_audience, references_json, images_json,
-        source_links, status, licensing_status, licensing_agreement_id, revision_instructions,
+        source_links, provenance_role, original_publisher, original_url,
+        status, licensing_status, licensing_agreement_id, revision_instructions,
         submitted_at, approved_at, composite_quality_score, originality_score, ai_probability_score, freshness_status
       ) VALUES (
-        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, 'current'
+        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, 'current'
       ) RETURNING id, slug, status
     `;
 
@@ -152,6 +165,9 @@ export async function POST(request: NextRequest) {
       JSON.stringify(input.references),
       JSON.stringify(cleanImages),
       JSON.stringify(input.source_links),
+      input.provenance_role,
+      input.original_publisher || null,
+      input.original_url || null,
       finalStatus,
       licensingStatus,
       agreementId,
@@ -174,30 +190,12 @@ export async function POST(request: NextRequest) {
         [auth.creatorId]
       ).catch(() => null);
 
-      try {
-        await processArticleEmbeddings(createdArticle.id, rawContent, {
-          title: rawTitle,
-          articleVersion: 1,
-        });
-      } catch (err) {
-        console.warn('[Auto-Approve] Embedding failed, enqueueing retry:', err);
-        await inngest
-          .send({ name: 'article/approved', data: { articleId: createdArticle.id } })
-          .catch(() => null);
-      }
-    }
-
-    if (finalStatus === 'pending_review') {
-      try {
-        await inngest.send({
-          name: 'article/submitted',
-          data: {
-            articleId: createdArticle.id,
-          },
-        });
-      } catch (inngestErr) {
-        console.warn('[Inngest] Background notification warning:', inngestErr);
-      }
+      await dispatchArticleEmbedding(createdArticle.id, rawContent, {
+        title: rawTitle,
+        articleVersion: 1,
+      }).catch((err) => {
+        console.warn('[Auto-Approve] Embedding dispatch warning:', err);
+      });
     }
 
     return NextResponse.json(

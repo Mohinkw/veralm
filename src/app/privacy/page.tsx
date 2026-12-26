@@ -24,7 +24,7 @@ const SECTIONS = [
   },
   {
     title: '4. AI Processing & Zero-Sale Commitment',
-    body: `Your chat queries are processed via server-side API calls to synthesize grounded answers from our Human Brain and to attribute royalties to cited creators. We do not sell your personal information or chat history to data brokers. API inference providers used by VeraLM are configured under commercial API terms that do not use your private queries to train public foundation models.`,
+    body: `Your chat queries are processed via server-side API calls to synthesize grounded answers from our Human Brain and to attribute royalties to cited creators. We do not sell your personal information or chat history to data brokers. Depending on deployment tier, inference requests are routed via Google Gemini API; standard free-tier API endpoints may be subject to Google's standard Gemini API terms (which can include abuse monitoring or product improvement unless operated under a paid commercial/Vertex AI zero-data-retention tier). Please avoid submitting sensitive personal, medical, or confidential financial information in chat prompts.`,
   },
   {
     title: '5. Service Providers & Sub-Processors',
@@ -52,7 +52,7 @@ const SECTIONS = [
   },
   {
     title: '11. Security & Policy Updates',
-    body: `All traffic is encrypted in transit (TLS 1.3) and sensitive data is encrypted at rest (AES-256) with strict Supabase Row-Level Security (RLS). We will notify registered users at least 14 days before material changes to this Privacy Policy take effect.`,
+    body: `All traffic is encrypted in transit (TLS 1.3), database storage volumes are encrypted at rest (AES-256) with strict Supabase Row-Level Security (RLS), and sensitive creator tax identifiers receive additional application-level AES-256-GCM encryption. We will notify registered users at least 14 days before material changes to this Privacy Policy take effect.`,
   },
 ];
 
@@ -84,7 +84,11 @@ export default function PrivacyPage() {
         <div className="mt-10 p-6 rounded-xl bg-card border border-border">
           <h3 className="font-semibold mb-2">Privacy & Data Subject Requests</h3>
           <p className="text-sm text-muted-foreground mb-3">
-            To exercise your GDPR, UK GDPR, or CCPA/CPRA rights, email{' '}
+            Signed-in users can export their data or delete their account directly in{' '}
+            <Link href="/creators/profile#privacy-controls" className="text-primary hover:underline font-medium">
+              Account Privacy Controls
+            </Link>
+            . You may also email{' '}
             <a href="mailto:admin@veralm.com" className="text-primary hover:underline font-medium">
               admin@veralm.com
             </a>{' '}

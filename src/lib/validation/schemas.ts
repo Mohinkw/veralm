@@ -123,6 +123,12 @@ export const createArticleSchema = z
       .max(30, 'Maximum of 30 source links allowed.')
       .optional()
       .default([]),
+    provenance_role: z
+      .enum(['original_creator', 'licensed_curator', 'authorized_republisher', 'licensed_syndicator'])
+      .optional()
+      .default('original_creator'),
+    original_publisher: z.string().trim().max(200).nullable().optional(),
+    original_url: safeHttpUrlSchema.nullable().optional(),
   })
   .strict()
   .superRefine((data, ctx) => {

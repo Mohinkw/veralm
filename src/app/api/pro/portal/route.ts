@@ -46,6 +46,7 @@ export async function POST(request: NextRequest) {
           'Content-Type': 'application/x-www-form-urlencoded',
         },
         body: params.toString(),
+        signal: AbortSignal.timeout(10_000),
       });
       const portal = (await res.json()) as { url?: string; error?: { message?: string } };
       if (!res.ok || !portal.url) {

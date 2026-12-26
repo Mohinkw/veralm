@@ -114,9 +114,6 @@ export function calculateRevenueDistribution(
 
   const combinedGrossMicro = grossAdMicro + subApiMicro;
   const netDistributableMicro = Math.max(0, combinedGrossMicro - serverCostMicro);
-  const targetCreatorPoolMicro =
-    totalCitationWeight > 0 ? Math.round(netDistributableMicro * creatorRate) : 0;
-  const targetPlatformFeeMicro = netDistributableMicro - targetCreatorPoolMicro;
 
   const postWeights = posts.map((post) => {
     const grossAd = toMicro(Math.max(0, post.grossAdRevenue));
@@ -131,10 +128,23 @@ export function calculateRevenueDistribution(
     };
   });
 
+  // Weight by combined gross contribution (GA4 ad revenue + citation-weighted subscription/API share)
+  // so ad-only articles earn their fair share alongside cited articles (VLM-3-03).
+  const totalGrossWeight = postWeights.reduce((sum, p) => sum + p.totalGrossWeight, 0);
+  const hasEligibleContribution = totalGrossWeight > 0 || totalCitationWeight > 0;
+  const targetCreatorPoolMicro = hasEligibleContribution
+    ? Math.round(netDistributableMicro * creatorRate)
+    : 0;
+  const targetPlatformFeeMicro = netDistributableMicro - targetCreatorPoolMicro;
+
   const weightVector =
-    totalCitationWeight > 0
-      ? postWeights.map((p) => Math.max(0, p.post.contributionWeightSum ?? p.post.queryContributions ?? 0))
-      : postWeights.map(() => 0);
+    totalGrossWeight > 0
+      ? postWeights.map((p) => p.totalGrossWeight)
+      : totalCitationWeight > 0
+        ? postWeights.map((p) =>
+            Math.max(0, p.post.contributionWeightSum ?? p.post.queryContributions ?? 0)
+          )
+        : postWeights.map(() => 0);
   const costAllocMicros = allocateMicroByWeights(serverCostMicro, weightVector);
   const feeAllocMicros = allocateMicroByWeights(targetPlatformFeeMicro, weightVector);
   const netAllocMicros = allocateMicroByWeights(targetCreatorPoolMicro, weightVector);

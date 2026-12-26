@@ -4,6 +4,7 @@ import { db } from '@/db/client';
 import { categories } from '@/db/schema';
 import { authenticateAndMeterApiKey } from '@/lib/api-key-auth';
 import { createCitationToken } from '@/lib/citation-token';
+import { extractClientIp, isRateLimited } from '@/lib/rate-limit';
 import { recordQueryAndAttribution } from '@/lib/services/attribution';
 import { searchKnowledgeBase } from '@/lib/services/knowledge';
 
@@ -47,6 +48,13 @@ function jsonRpcError(
 }
 
 export async function POST(request: NextRequest) {
+  const clientIp = extractClientIp(request);
+  if (await isRateLimited(`mcp:ip:${clientIp}`, 120, { failClosedOnRedisError: true })) {
+    return jsonRpcError(null, -32002, 'Too many requests. Please slow down.', 429, {
+      'Retry-After': '60',
+    });
+  }
+
   let body: any;
   try {
     body = await request.json();
@@ -150,17 +158,22 @@ export async function POST(request: NextRequest) {
         })),
       });
 
+      const allowFullUnlockToken = keyAuth.plan === 'pro' || keyAuth.billedToWallet;
       const formatted = vaultResults.map((r, i) => {
         const slugOrId = r.slug || r.article_id;
-        const citationToken = createCitationToken(slugOrId, `mcp:${keyAuth.keyPrefix}`);
+        const citationToken = allowFullUnlockToken
+          ? createCitationToken(slugOrId, `mcp:${keyAuth.keyPrefix}`)
+          : null;
         return {
           index: i + 1,
           title: r.title,
           author: r.author_name,
           freshness: r.freshness_status || 'current',
           verified_domain: r.verified_domain || null,
-          url: `${baseUrl}/articles/${slugOrId}?token=${citationToken}#passage-${r.chunk_index ?? 0}`,
-          excerpt: r.chunk_text,
+          url: citationToken
+            ? `${baseUrl}/articles/${slugOrId}?token=${citationToken}#passage-${r.chunk_index ?? 0}`
+            : `${baseUrl}/articles/${slugOrId}#passage-${r.chunk_index ?? 0}`,
+          excerpt: (r.chunk_text || '').slice(0, 1200),
         };
       });
 

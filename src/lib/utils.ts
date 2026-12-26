@@ -7,7 +7,10 @@ export function cn(...inputs: ClassValue[]) {
 }
 
 export function escapeSourceTag(text: string): string {
-  return text.replace(/<(\/?verified_source\b[^>]*)>/gi, '&lt;$1&gt;');
+  return text.replace(
+    /<(\/?(?:verified_source|user_query|conversation|latest_question)\b[^>]*)>/gi,
+    '&lt;$1&gt;'
+  );
 }
 
 export function formatCurrency(amount: number, currency = 'USD'): string {
@@ -90,7 +93,10 @@ export function sanitizeHttpUrl(raw?: string | null): string | null {
  * Serializes JSON-LD safely for inline <script> injection without closing-tag XSS.
  */
 export function safeJsonLd(data: unknown): string {
-  return JSON.stringify(data).replace(/</g, '\\u003c');
+  return JSON.stringify(data)
+    .replace(/</g, '\\u003c')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
 }
 
 export function truncate(text: string, length: number): string {

@@ -91,18 +91,22 @@ export function AccountProvider({ children }: { children: React.ReactNode }) {
 
     const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
       if (session?.user) {
-        setUser({
-          id: session.user.id,
-          email: session.user.email || 'user@veralm.com',
-          name:
-            session.user.user_metadata?.full_name ||
-            session.user.email?.split('@')[0] ||
-            'VeraLM User',
-          isLoggedIn: true,
-          isPro: false,
-          isAdmin: false,
+        // Preserve isPro/isAdmin on same-user token refreshes so Pro/Admin users never flash ads (VLM-6-03)
+        setUser((prev) => {
+          const sameUser = prev.id === session.user.id;
+          return {
+            id: session.user.id,
+            email: session.user.email || 'user@veralm.com',
+            name:
+              session.user.user_metadata?.full_name ||
+              session.user.email?.split('@')[0] ||
+              'VeraLM User',
+            isLoggedIn: true,
+            isPro: sameUser ? prev.isPro : false,
+            isAdmin: sameUser ? prev.isAdmin : false,
+          };
         });
-        void refreshProStatus();
+        void refreshProStatus().finally(() => setIsLoading(false));
       } else {
         setUser({
           name: 'VeraLM User',
@@ -111,8 +115,8 @@ export function AccountProvider({ children }: { children: React.ReactNode }) {
           isPro: false,
           isAdmin: false,
         });
+        setIsLoading(false);
       }
-      setIsLoading(false);
     });
 
     return () => {

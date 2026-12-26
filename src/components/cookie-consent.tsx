@@ -16,8 +16,34 @@ export interface ConsentPreferences {
 export type ConsentChoice = 'accepted' | 'rejected' | ConsentPreferences | null;
 
 function isGpcEnabled(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  return Boolean((navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl);
+  if (typeof navigator !== 'undefined') {
+    if (Boolean((navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl)) {
+      return true;
+    }
+  }
+  if (typeof document !== 'undefined') {
+    // Also honor server-detected HTTP Sec-GPC: 1 header propagated via cookie (VLM-6-03)
+    if (document.cookie.split(';').some((c) => c.trim() === 'veralm_gpc=1')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function expireNonEssentialCookies() {
+  if (typeof document === 'undefined') return;
+  const host = window.location.hostname;
+  const domains = ['', `; Domain=${host}`, `; Domain=.${host}`];
+  const prefixes = ['_ga', '_gid', '_gat', '_gcl_', 'ph_'];
+  for (const raw of document.cookie.split(';')) {
+    const name = raw.split('=')[0]?.trim();
+    if (!name) continue;
+    if (prefixes.some((p) => name === p || name.startsWith(p))) {
+      for (const dom of domains) {
+        document.cookie = `${name}=; Path=/; Max-Age=0${dom}`;
+      }
+    }
+  }
 }
 
 export function readConsentPreferences(): ConsentPreferences | null {
@@ -48,16 +74,43 @@ export function readConsentChoice(): 'accepted' | 'rejected' | null {
 
 export function writeConsentPreferences(prefs: ConsentPreferences) {
   if (typeof window === 'undefined') return;
-  const gpcActive = Boolean((navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl);
+  const gpcActive = isGpcEnabled();
   const effectivePrefs: ConsentPreferences = gpcActive
     ? { analytics: false, advertising: false }
     : prefs;
   try {
+    const prevPrefs = readConsentPreferences();
     window.localStorage.setItem(CONSENT_STORAGE_KEY, JSON.stringify(effectivePrefs));
     const secureFlag = window.location.protocol === 'https:' ? '; Secure' : '';
     const summary = effectivePrefs.analytics || effectivePrefs.advertising ? 'accepted' : 'rejected';
     document.cookie = `veralm_consent=${summary}; Path=/; Max-Age=15552000; SameSite=Lax${secureFlag}`;
+
+    // Actively revoke GA4 / PostHog / cookies / AdSense runtime on consent withdrawal (VLM-6-03)
+    const win = window as unknown as {
+      gtag?: (...args: unknown[]) => void;
+      posthog?: { opt_out_capturing?: () => void; reset?: () => void };
+      adsbygoogle?: unknown;
+    };
+    if (!effectivePrefs.analytics || !effectivePrefs.advertising) {
+      win.gtag?.('consent', 'update', {
+        analytics_storage: effectivePrefs.analytics ? 'granted' : 'denied',
+        ad_storage: effectivePrefs.advertising ? 'granted' : 'denied',
+        ad_user_data: effectivePrefs.advertising ? 'granted' : 'denied',
+        ad_personalization: effectivePrefs.advertising ? 'granted' : 'denied',
+      });
+    }
+    if (!effectivePrefs.analytics) {
+      win.posthog?.opt_out_capturing?.();
+      win.posthog?.reset?.();
+      expireNonEssentialCookies();
+    }
+
     window.dispatchEvent(new CustomEvent(CONSENT_EVENT, { detail: effectivePrefs }));
+
+    // If AdSense runtime was already loaded and user withdrew advertising consent, reload to cleanly unload it
+    if (prevPrefs?.advertising && !effectivePrefs.advertising && win.adsbygoogle) {
+      window.location.reload();
+    }
   } catch {
     // ignore storage failures
   }

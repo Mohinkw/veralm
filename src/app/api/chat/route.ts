@@ -9,7 +9,7 @@ import { extractClientIp, isRateLimited } from '@/lib/rate-limit';
 import { authenticateAndMeterApiKey, extractApiKeyFromRequest, type AuthenticatedApiKey } from '@/lib/api-key-auth';
 import { rewriteFollowUpQuery, type ChatTurn } from '@/lib/ai-providers';
 import { extractCitedIndices, filterAndRenumberCitedSources, isConversationalOrMetaQuery } from '@/lib/rag-utils';
-import { createFeedbackToken } from '@/lib/citation-token';
+import { createFeedbackToken, signBrowserSessionCookie } from '@/lib/citation-token';
 import { recordQueryAndAttribution } from '@/lib/services/attribution';
 import {
   lookupQueryCache,
@@ -131,7 +131,7 @@ export async function POST(request: NextRequest) {
       typeof category === 'string' && category.trim() && category.trim() !== 'all'
         ? category.trim().slice(0, 80)
         : null;
-    const deepMode = deep_mode === true;
+    const requestedDeepMode = deep_mode === true;
     const wantStream = stream === true || request.nextUrl.searchParams.get('stream') === '1';
 
     let userId: string | null = null;
@@ -165,6 +165,14 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // Restrict high-token deep_mode synthesis to authenticated / API-key users (VLM-4-04)
+    const deepMode = requestedDeepMode && Boolean(userId);
+    // Free-tier API keys do not receive full-article Citation Pass unlock tokens (VLM-4-01)
+    const allowCitationToken = !apiKeyAuth || apiKeyAuth.plan === 'pro' || apiKeyAuth.billedToWallet;
+    const sessionCookieHeader = !apiKeyAuth
+      ? `veralm_cid=${signBrowserSessionCookie(effectiveSessionId)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400${process.env.NODE_ENV === 'production' ? '; Secure' : ''}`
+      : null;
+
     let isProSubscription = false;
     if (userId) {
       try {
@@ -196,8 +204,9 @@ export async function POST(request: NextRequest) {
     }
 
     const startTime = Date.now();
-    const country = request.headers.get('x-vercel-ip-country');
-    const regionHint = country && country !== 'XX' ? `Country code ${country}` : null;
+    // Validate x-vercel-ip-country strictly against ISO 3166-1 alpha-2 to prevent system prompt injection (VLM-4-03)
+    const rawCountry = request.headers.get('x-vercel-ip-country')?.trim().toUpperCase() || '';
+    const regionHint = /^[A-Z]{2}$/.test(rawCountry) && rawCountry !== 'XX' ? `Country code ${rawCountry}` : null;
 
     // Only allow multi-turn assistant history for authenticated or API-key sessions, and strip any
     // assistant turn that does not match a persisted server-owned VeraLM response for this user.
@@ -234,8 +243,8 @@ export async function POST(request: NextRequest) {
       const cached = await lookupQueryCache(cleanQuery, categorySlug, deepMode, regionHint);
       if (cached) {
         const latencyMs = Date.now() - startTime;
-        const citations = cached.vaultRows.map((r, i) => mapCitation(r, i, effectiveSessionId));
-        const articlesUsed = cached.vaultRows.map((r) => mapArticle(r, effectiveSessionId));
+        const citations = cached.vaultRows.map((r, i) => mapCitation(r, i, effectiveSessionId, allowCitationToken));
+        const articlesUsed = cached.vaultRows.map((r) => mapArticle(r, effectiveSessionId, allowCitationToken));
         const queryId = await recordSearchAttribution({
           sessionId: effectiveSessionId,
           userId,
@@ -285,6 +294,7 @@ export async function POST(request: NextRequest) {
               'Content-Type': 'text/event-stream; charset=utf-8',
               'Cache-Control': 'no-cache, no-transform',
               Connection: 'keep-alive',
+              ...(sessionCookieHeader ? { 'Set-Cookie': sessionCookieHeader } : {}),
               ...(apiKeyAuth ? apiKeyAuth.headers : {}),
             },
           });
@@ -299,7 +309,12 @@ export async function POST(request: NextRequest) {
           was_cached: true,
           vault_source: cached.vaultSource,
         };
-        return NextResponse.json(cachedPayload, apiKeyAuth ? { headers: apiKeyAuth.headers } : undefined);
+        return NextResponse.json(cachedPayload, {
+          headers: {
+            ...(sessionCookieHeader ? { 'Set-Cookie': sessionCookieHeader } : {}),
+            ...(apiKeyAuth ? apiKeyAuth.headers : {}),
+          },
+        });
       }
     }
 
@@ -341,7 +356,7 @@ export async function POST(request: NextRequest) {
             const searchQuery = isMeta
               ? cleanQuery
               : safeHistory.length > 0
-                ? await rewriteFollowUpQuery(cleanQuery, safeHistory)
+                ? await rewriteFollowUpQuery(cleanQuery, safeHistory, request.signal)
                 : cleanQuery;
 
             const { vaultResults, vaultSource } = isMeta
@@ -370,7 +385,10 @@ export async function POST(request: NextRequest) {
               deepMode,
               signal: request.signal,
             })) {
-              if (closed || request.signal.aborted) break;
+              if (closed || request.signal.aborted) {
+                streamTruncated = true;
+                break;
+              }
               if (chunk.type === 'delta') {
                 safeEnqueue('delta', { text: chunk.text });
               } else {
@@ -381,12 +399,17 @@ export async function POST(request: NextRequest) {
               }
             }
 
+            // Never record attribution or cache entries for client-aborted or empty streams (VLM-4-03)
+            if (closed || request.signal.aborted || !finalAnswer.trim()) {
+              return;
+            }
+
             // Keep only sources actually cited in the answer (prevents showing irrelevant sources)
             const filtered = filterAndRenumberCitedSources(finalAnswer, vaultResults);
             finalAnswer = filtered.answer;
             const citedRows = streamTruncated ? [] : filtered.rows;
-            const citations = citedRows.map((r, i) => mapCitation(r, i, effectiveSessionId));
-            const articlesUsed = citedRows.map((r) => mapArticle(r, effectiveSessionId));
+            const citations = citedRows.map((r, i) => mapCitation(r, i, effectiveSessionId, allowCitationToken));
+            const articlesUsed = citedRows.map((r) => mapArticle(r, effectiveSessionId, allowCitationToken));
 
             safeEnqueue('sources', {
               citations,
@@ -448,6 +471,7 @@ export async function POST(request: NextRequest) {
           'Content-Type': 'text/event-stream; charset=utf-8',
           'Cache-Control': 'no-cache, no-transform',
           Connection: 'keep-alive',
+          ...(sessionCookieHeader ? { 'Set-Cookie': sessionCookieHeader } : {}),
           ...(apiKeyAuth ? apiKeyAuth.headers : {}),
         },
       });
@@ -458,7 +482,7 @@ export async function POST(request: NextRequest) {
     const searchQuery = isMeta
       ? cleanQuery
       : safeHistory.length > 0
-        ? await rewriteFollowUpQuery(cleanQuery, safeHistory)
+        ? await rewriteFollowUpQuery(cleanQuery, safeHistory, request.signal)
         : cleanQuery;
 
     const { vaultResults, vaultSource } = isMeta
@@ -475,25 +499,26 @@ export async function POST(request: NextRequest) {
     );
     const filtered = filterAndRenumberCitedSources(synthesized.answer, vaultResults);
     const answer = filtered.answer;
-    const responseTruncated = Boolean(synthesized.truncated);
+    const responseTruncated = Boolean(synthesized.truncated) || request.signal.aborted;
     const citedRows = responseTruncated ? [] : filtered.rows;
     const { aiSource, modelUsed } = synthesized;
 
     const latencyMs = Date.now() - startTime;
-    const queryId = responseTruncated
-      ? undefined
-      : await recordSearchAttribution({
-          sessionId: effectiveSessionId,
-          userId,
-          cleanQuery,
-          answer,
-          latencyMs,
-          modelUsed,
-          aiSource,
-          wasCached: false,
-          subscriptionQuery: isProSubscription,
-          vaultResults: citedRows,
-        });
+    const queryId =
+      responseTruncated || aiSource === 'fallback'
+        ? undefined
+        : await recordSearchAttribution({
+            sessionId: effectiveSessionId,
+            userId,
+            cleanQuery,
+            answer,
+            latencyMs,
+            modelUsed,
+            aiSource,
+            wasCached: false,
+            subscriptionQuery: isProSubscription,
+            vaultResults: citedRows,
+          });
 
     if (!responseTruncated && safeHistory.length === 0 && aiSource === 'gemini' && citedRows.length > 0) {
       await storeQueryCache(cleanQuery, categorySlug, deepMode, {
@@ -508,14 +533,19 @@ export async function POST(request: NextRequest) {
     const payload: SearchApiResponse = {
       ...(queryId ? { query_id: queryId, feedback_token: feedbackToken } : {}),
       answer,
-      citations: citedRows.map((r, i) => mapCitation(r, i, effectiveSessionId)),
-      articles_used: citedRows.map((r) => mapArticle(r, effectiveSessionId)),
+      citations: citedRows.map((r, i) => mapCitation(r, i, effectiveSessionId, allowCitationToken)),
+      articles_used: citedRows.map((r) => mapArticle(r, effectiveSessionId, allowCitationToken)),
       latency_ms: latencyMs,
       was_cached: false,
       vault_source: citedRows.length > 0 ? vaultSource : 'none',
     };
 
-    return NextResponse.json(payload, apiKeyAuth ? { headers: apiKeyAuth.headers } : undefined);
+    return NextResponse.json(payload, {
+      headers: {
+        ...(sessionCookieHeader ? { 'Set-Cookie': sessionCookieHeader } : {}),
+        ...(apiKeyAuth ? apiKeyAuth.headers : {}),
+      },
+    });
   } catch (error) {
     console.error('[Search API] Unhandled error:', error);
     return NextResponse.json({ error: 'Failed to generate answer' }, { status: 500 });

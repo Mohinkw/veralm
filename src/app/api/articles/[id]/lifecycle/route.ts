@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { currentAgreementId, isValidUuid, parseJsonObject, requireCreator } from '@/lib/auth/request';
-import { deleteArticleEmbeddings, invalidateQueryCacheForArticle, processArticleEmbeddings } from '@/lib/ai';
+import { deleteArticleEmbeddings, invalidateQueryCacheForArticle } from '@/lib/ai';
 import { auditArticleSubmission } from '@/lib/ai-detector';
 import { executeRawSQL } from '@/db/client';
 import { inngest } from '@/inngest/client';
+import { dispatchArticleEmbedding } from '@/inngest/dispatch';
 import { isRateLimited } from '@/lib/rate-limit';
 import { articleLifecycleSchema, parseWithSchema } from '@/lib/validation/schemas';
 
@@ -122,14 +123,26 @@ async function handle(request: NextRequest, { params }: Context) {
         );
       }
 
+      // Require verified/established creator status for zero-touch auto-approval; new creators go to editorial review (VLM-4-03)
+      const { data: trustRow } = await db
+        .from('creator_profiles')
+        .select('reputation_tier, identity_verified')
+        .eq('id', creatorId)
+        .maybeSingle();
+      const isTrustedCreator =
+        trustRow?.identity_verified === true ||
+        trustRow?.reputation_tier === 'established' ||
+        trustRow?.reputation_tier === 'expert';
+
       const audit = await auditArticleSubmission(nextTitle, nextContent);
       const nextStatus =
-        audit.verdict === 'approved'
+        audit.verdict === 'approved' && isTrustedCreator
           ? 'approved'
           : audit.verdict === 'revision_requested'
             ? 'requires_revision'
             : 'pending_review';
 
+      // Select authoritative version_number after DB trigger fires so embeddings stay in sync (VLM-4-02)
       const { data: pubUpdated, error: pubErr } = await db
         .from('articles')
         .update({
@@ -151,7 +164,7 @@ async function handle(request: NextRequest, { params }: Context) {
         .eq('id', id)
         .eq('creator_id', creatorId)
         .eq('status', 'draft')
-        .select('id')
+        .select('id, version_number')
         .maybeSingle();
 
       if (pubErr) return failure();
@@ -164,12 +177,11 @@ async function handle(request: NextRequest, { params }: Context) {
           `UPDATE creator_profiles SET total_articles_approved = total_articles_approved + 1 WHERE id = $1`,
           [creatorId]
         ).catch(() => null);
-        await processArticleEmbeddings(id, nextContent, {
+        await dispatchArticleEmbedding(id, nextContent, {
           title: nextTitle,
-          articleVersion: Number(article.version_number || 1),
-        }).catch(async (err) => {
-          console.warn('[Lifecycle Publish] Embedding failed, enqueueing retry:', err);
-          await inngest.send({ name: 'article/approved', data: { articleId: id } }).catch(() => null);
+          articleVersion: Number(pubUpdated.version_number || 1),
+        }).catch((err) => {
+          console.warn('[Lifecycle Publish] Embedding dispatch warning:', err);
         });
       }
       return NextResponse.json({ ok: true, status: nextStatus, audit });
@@ -179,6 +191,15 @@ async function handle(request: NextRequest, { params }: Context) {
     if (input.action === 'resubmit' || input.action === 'update_published') {
       const nextTitle = input.title;
       const nextContent = input.content;
+
+      // Enforce current canonical Creator Licensing Agreement before resubmitting or updating live content (VLM-4-02)
+      const agreementId = await currentAgreementId(db, creatorId);
+      if (!agreementId) {
+        return NextResponse.json(
+          { error: 'Please accept the current Creator Licensing Agreement before submitting or updating articles.' },
+          { status: 403 }
+        );
+      }
 
       if (action === 'resubmit') {
         if (article.status !== 'requires_revision') {
@@ -193,6 +214,10 @@ async function handle(request: NextRequest, { params }: Context) {
         });
         if (rpcErr) return failure();
         if (!data) return NextResponse.json({ error: 'Article is no longer awaiting revision.' }, { status: 409 });
+        await executeRawSQL(
+          `UPDATE articles SET licensing_agreement_id = $1 WHERE id = $2 AND creator_id = $3`,
+          [agreementId, id, creatorId]
+        ).catch(() => null);
         await inngest
           .send({
             name: 'article/submitted',
@@ -215,11 +240,21 @@ async function handle(request: NextRequest, { params }: Context) {
         [id, prevVersion, article.title, article.content, 'Creator content update', user.id]
       );
 
+      const { data: trustRow } = await db
+        .from('creator_profiles')
+        .select('reputation_tier, identity_verified')
+        .eq('id', creatorId)
+        .maybeSingle();
+      const isTrustedCreator =
+        trustRow?.identity_verified === true ||
+        trustRow?.reputation_tier === 'established' ||
+        trustRow?.reputation_tier === 'expert';
+
       const audit = await auditArticleSubmission(nextTitle, nextContent);
       const nextStatus =
         audit.verdict === 'revision_requested'
           ? 'requires_revision'
-          : audit.verdict === 'review_required'
+          : audit.verdict === 'review_required' || !isTrustedCreator
             ? 'pending_review'
             : 'approved';
 
@@ -230,11 +265,11 @@ async function handle(request: NextRequest, { params }: Context) {
         `UPDATE articles
          SET title = $1, content = $2, excerpt = $3, word_count = $4,
              version_number = $5, status = $6,
-             licensing_status = $7,
-             composite_quality_score = $8, originality_score = $9, ai_probability_score = $10,
+             licensing_status = $7, licensing_agreement_id = $8,
+             composite_quality_score = $9, originality_score = $10, ai_probability_score = $11,
              freshness_status = 'current', freshness_checked_at = NOW(), updated_at = NOW()
-         WHERE id = $11 AND creator_id = $12 AND status = 'approved' AND version_number = $13
-         RETURNING id`,
+         WHERE id = $12 AND creator_id = $13 AND status = 'approved' AND version_number = $14
+         RETURNING id, version_number`,
         [
           nextTitle,
           nextContent,
@@ -243,6 +278,7 @@ async function handle(request: NextRequest, { params }: Context) {
           prevVersion + 1,
           nextStatus,
           nextStatus === 'approved' ? 'active' : 'pending',
+          agreementId,
           audit.compositeQualityScore.toFixed(2),
           audit.originalityScore.toFixed(2),
           audit.aiProbabilityScore.toFixed(2),
@@ -258,13 +294,14 @@ async function handle(request: NextRequest, { params }: Context) {
         );
       }
 
+      const authoritativeVersion = Number(updRes.rows[0].version_number ?? prevVersion + 1);
+
       if (nextStatus === 'approved') {
-        await processArticleEmbeddings(id, nextContent, {
+        await dispatchArticleEmbedding(id, nextContent, {
           title: nextTitle,
-          articleVersion: prevVersion + 1,
-        }).catch(async (err) => {
-          console.warn('[Lifecycle Update] Embedding failed, enqueueing retry:', err);
-          await inngest.send({ name: 'article/approved', data: { articleId: id } }).catch(() => null);
+          articleVersion: authoritativeVersion,
+        }).catch((err) => {
+          console.warn('[Lifecycle Update] Embedding dispatch warning:', err);
         });
         await invalidateQueryCacheForArticle(id).catch(() => null);
       } else {

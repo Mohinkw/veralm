@@ -107,7 +107,7 @@ export const creatorProfiles = pgTable('creator_profiles', {
   reputationTier: reputationTierEnum('reputation_tier').default('new').notNull(),
   totalArticlesApproved: integer('total_articles_approved').default(0).notNull(),
   totalQueryContributions: integer('total_query_contributions').default(0).notNull(),
-  totalLifetimeEarnings: decimal('total_lifetime_earnings', { precision: 10, scale: 4 }).default('0').notNull(),
+  totalLifetimeEarnings: decimal('total_lifetime_earnings', { precision: 14, scale: 4 }).default('0').notNull(),
   stripeAccountId: text('stripe_account_id'),
   paymentEmail: text('payment_email'),
   minimumPayout: decimal('minimum_payout', { precision: 10, scale: 2 }).default('50.00').notNull(),
@@ -205,7 +205,7 @@ export const articles = pgTable('articles', {
   freshnessCheckedAt: timestamp('freshness_checked_at', { withTimezone: true }),
   freshnessNotes: text('freshness_notes'),
   totalQueryContributions: integer('total_query_contributions').default(0).notNull(),
-  totalEarningsAttributed: decimal('total_earnings_attributed', { precision: 10, scale: 4 }).default('0').notNull(),
+  totalEarningsAttributed: decimal('total_earnings_attributed', { precision: 14, scale: 4 }).default('0').notNull(),
   searchVector: text('search_vector'), // tsvector stored as text for Drizzle
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
@@ -359,7 +359,7 @@ export const creatorEarnings = pgTable('creator_earnings', {
   revenuePeriod: text('revenue_period').notNull(),
   platformRevenueId: uuid('platform_revenue_id').references(() => platformRevenue.id, { onDelete: 'set null' }),
   totalQueryContributions: integer('total_query_contributions').default(0).notNull(),
-  totalContributionWeight: decimal('total_contribution_weight', { precision: 10, scale: 6 }).default('0').notNull(),
+  totalContributionWeight: decimal('total_contribution_weight', { precision: 18, scale: 6 }).default('0').notNull(),
   contributionSharePct: decimal('contribution_share_pct', { precision: 8, scale: 4 }),
   creatorGrossEarnings: decimal('creator_gross_earnings', { precision: 12, scale: 4 }).default('0').notNull(),
   paymentProcessingFee: decimal('payment_processing_fee', { precision: 12, scale: 4 }).default('0').notNull(),
@@ -384,7 +384,7 @@ export const creatorEarnings = pgTable('creator_earnings', {
 
 // Audit Log
 export const auditLog = pgTable('audit_log', {
-  id: serial('id').primaryKey(),
+  id: bigserial('id', { mode: 'number' }).primaryKey(),
   actorId: uuid('actor_id').references(() => users.id, { onDelete: 'set null' }),
   actorRole: text('actor_role'),
   action: text('action').notNull(),
@@ -485,6 +485,7 @@ export const apiCreditTransactions = pgTable('api_credit_transactions', {
   id: uuid('id').primaryKey().defaultRandom(),
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   amountCents: integer('amount_cents').notNull(),
+  requestedAmountCents: integer('requested_amount_cents'),
   balanceAfterCents: integer('balance_after_cents').notNull(),
   txType: text('tx_type').notNull(),
   description: text('description'),
@@ -612,8 +613,8 @@ export type NewAuditLog = typeof auditLog.$inferInsert;
 export type QueryCache = typeof queryCache.$inferSelect;
 export type NewQueryCache = typeof queryCache.$inferInsert;
 
-// Import serial for audit_log
-import { serial } from 'drizzle-orm/pg-core';
+// Import bigserial for audit_log
+import { bigserial } from 'drizzle-orm/pg-core';
 
 // User Article Ratings (1 - 10 scale)
 export const articleRatings = pgTable('article_ratings', {

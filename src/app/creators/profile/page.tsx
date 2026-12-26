@@ -10,6 +10,7 @@ import { useAccount } from '@/lib/account-context';
 import { supabase } from '@/lib/supabase';
 import { CreatorHeader } from '@/components/creator-header';
 import { CreatorPayoutMethods } from '@/components/creator-payout-methods';
+import { AccountPrivacyControls } from '@/components/account-privacy-controls';
 
 export default function CreatorProfilePage() {
   const { user, isLoading: authLoading } = useAccount();
@@ -322,6 +323,9 @@ export default function CreatorProfilePage() {
 
           {/* Payment Methods Manager (outside profile <form> to avoid nested <form> submission) */}
           <CreatorPayoutMethods />
+
+          {/* Self-Service GDPR / CCPA Data Export & Account Deletion (VLM-6-02) */}
+          <AccountPrivacyControls />
         </div>
       </main>
     </div>

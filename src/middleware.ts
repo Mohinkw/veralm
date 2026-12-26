@@ -29,24 +29,33 @@ export function middleware(request: NextRequest) {
   const isPrivate = PRIVATE_PREFIXES.some(
     (p) => pathname === p || pathname.startsWith(`${p}/`),
   );
-  if (!isPrivate) return NextResponse.next();
-  if (hasSession(request)) return NextResponse.next();
 
-  const url = request.nextUrl.clone();
-  url.pathname = '/login';
-  url.searchParams.set('redirect', pathname);
-  const res = NextResponse.redirect(url);
-  res.headers.set('x-veralm-guard', 'session-required');
+  // Propagate HTTP Sec-GPC: 1 signal to client consent layer (VLM-6-03)
+  const gpcHeader = request.headers.get('sec-gpc') === '1';
+
+  if (isPrivate && !hasSession(request)) {
+    const url = request.nextUrl.clone();
+    url.pathname = '/login';
+    url.searchParams.set('redirect', pathname);
+    const res = NextResponse.redirect(url);
+    res.headers.set('x-veralm-guard', 'session-required');
+    return res;
+  }
+
+  const res = NextResponse.next();
+  if (gpcHeader) {
+    res.cookies.set('veralm_gpc', '1', {
+      path: '/',
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+      maxAge: 86400,
+    });
+  }
   return res;
 }
 
 export const config = {
   matcher: [
-    '/admin/:path*',
-    '/creators/dashboard/:path*',
-    '/creators/articles/:path*',
-    '/creators/profile/:path*',
-    '/creators/analytics/:path*',
-    '/creators/earnings/:path*',
+    '/((?!_next/static|_next/image|favicon.ico|api/).*)',
   ],
 };

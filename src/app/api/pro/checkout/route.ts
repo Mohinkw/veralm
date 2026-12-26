@@ -78,6 +78,7 @@ export async function POST(request: NextRequest) {
             billingCycle,
           },
         }),
+        signal: AbortSignal.timeout(10_000),
       });
 
       const checkout = await polarRes.json();
@@ -123,6 +124,7 @@ export async function POST(request: NextRequest) {
           'Content-Type': 'application/x-www-form-urlencoded',
         },
         body: params.toString(),
+        signal: AbortSignal.timeout(10_000),
       });
 
       const session = await stripeRes.json();

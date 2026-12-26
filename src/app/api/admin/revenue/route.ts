@@ -99,6 +99,42 @@ export async function POST(request: NextRequest) {
     if ('error' in parsed) return parsed.error;
     const body = parsed.data;
 
+    if (body.action === 'close_period') {
+      const periodToClose = typeof body.revenuePeriod === 'string' ? body.revenuePeriod.trim() : '';
+      if (!/^\d{4}-\d{2}$/.test(periodToClose)) {
+        return NextResponse.json({ error: 'revenuePeriod must be YYYY-MM.' }, { status: 400 });
+      }
+      const now = new Date();
+      const [closedRow] = await db
+        .update(platformRevenue)
+        .set({ status: 'closed', closedAt: now, updatedAt: now })
+        .where(
+          and(
+            eq(platformRevenue.revenuePeriod, periodToClose),
+            sql`${platformRevenue.status} NOT IN ('closed', 'audited')`
+          )
+        )
+        .returning();
+
+      if (!closedRow) {
+        return NextResponse.json(
+          { error: `Revenue period ${periodToClose} not found or already closed.` },
+          { status: 409 }
+        );
+      }
+
+      await db.insert(auditLog).values({
+        actorId: auth.account.id,
+        actorRole: auth.account.role,
+        action: 'admin.revenue_period_closed',
+        entityType: 'platform_revenue',
+        entityId: closedRow.id,
+        metadata: { revenuePeriod: periodToClose },
+      });
+
+      return NextResponse.json({ record: closedRow });
+    }
+
     if (body.action === 'distribute') {
       let period: string | undefined;
       if (body.period !== undefined && body.period !== null && body.period !== '') {
@@ -325,7 +361,8 @@ export async function POST(request: NextRequest) {
         infrastructureCost + aiInferenceCost + paymentProcessingCost + plagiarismApiCost + otherCosts;
       const netDistributable = Math.max(0, grossRevenue - totalCosts);
       const creatorPool = netDistributable * 0.9;
-      const creatorPoolPct = grossRevenue > 0 ? (creatorPool / grossRevenue) * 100 : 0;
+      // Standardize creatorPoolPct as % of net distributable revenue (90.00%) matching calculator.ts (VLM-9-02)
+      const creatorPoolPct = 90.0;
 
       const [saved] = await tx
         .insert(platformRevenue)

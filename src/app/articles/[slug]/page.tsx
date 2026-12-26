@@ -23,6 +23,7 @@ import {
 import { buttonVariants } from '@/components/ui/button';
 import {
   isExternalSearchEngineReferer,
+  verifyBrowserSessionCookie,
   verifyCitationToken,
   verifySignedSessionCookie,
 } from '@/lib/citation-token';
@@ -214,7 +215,7 @@ async function fetchArticle(slugOrId: string) {
     const { data } = await client
       .from('articles')
       .select(
-        'id, title, slug, content, excerpt, tags, images_json, word_count, status, approved_at, created_at, composite_quality_score, licensing_status, withdrawal_effective_at, provenance_role, original_publisher, original_url, license_type, references_json, source_links, creator_profiles(id, user_id, display_name, bio, profile_image_url, reputation_tier, reputation_score, is_active)'
+        'id, title, slug, content, excerpt, tags, images_json, word_count, status, approved_at, created_at, expires_at, composite_quality_score, licensing_status, withdrawal_effective_at, provenance_role, original_publisher, original_url, license_type, references_json, source_links, creator_profiles(id, user_id, display_name, bio, profile_image_url, reputation_tier, reputation_score, is_active)'
       )
       .eq(lookupCol, slugOrId)
       .eq('status', 'approved')
@@ -228,8 +229,10 @@ async function fetchArticle(slugOrId: string) {
       const pastWithdrawal =
         record.withdrawal_effective_at &&
         new Date(record.withdrawal_effective_at).getTime() <= Date.now();
+      const expired =
+        record.expires_at && new Date(record.expires_at).getTime() <= Date.now();
       const creator = record.creator_profiles;
-      if (!withdrawn && !pastWithdrawal && (!creator || creator.is_active !== false)) {
+      if (!withdrawn && !pastWithdrawal && !expired && (!creator || creator.is_active !== false)) {
         return {
           ...record,
           author_user_id: creator?.user_id,
@@ -300,12 +303,18 @@ export default async function ArticlePreviewPage({ params, searchParams }: Props
   const { slug } = await params;
   const { token, citation_token } = await searchParams;
   const headerStore = await headers();
+  const cookieStore = await cookies();
   const referer = headerStore.get('referer');
 
-  // Block external search-engine click-throughs from using leaked citation tokens
+  // Block external search-engine click-throughs and bind interactive Citation Pass tokens to browser session cookie (VLM-4-01)
   const fromExternalSearch = isExternalSearchEngineReferer(referer);
   const rawToken = token || citation_token;
-  const hasValidCitation = !fromExternalSearch && verifyCitationToken(rawToken, slug);
+  const browserChatSessionId = verifyBrowserSessionCookie(cookieStore.get('veralm_cid')?.value);
+  const hasValidCitation =
+    !fromExternalSearch &&
+    verifyCitationToken(rawToken, slug, browserChatSessionId ?? undefined, {
+      requireSessionMatch: true,
+    });
 
   const { viewerId, isPro } = await getViewerAccess();
 

@@ -46,6 +46,7 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
           status: platformRevenue.status,
           subscriptionRevenue: platformRevenue.subscriptionRevenue,
           enterpriseRevenue: platformRevenue.enterpriseRevenue,
+          otherRevenue: platformRevenue.otherRevenue,
           adRevenue: platformRevenue.adRevenue,
           infrastructureCost: platformRevenue.infrastructureCost,
           aiInferenceCost: platformRevenue.aiInferenceCost,
@@ -70,8 +71,15 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
       : [];
 
     const periodTopupUsd = await step.run('aggregate-api-topup-revenue', async () => {
+      // Subtract full REQUESTED refunds/disputes so $0-clawback chargebacks are never distributed as revenue (VLM-3-03)
       const res = await db.execute(sql`
-        SELECT COALESCE(SUM(amount_cents), 0)::bigint AS total_cents
+        SELECT COALESCE(SUM(
+          CASE
+            WHEN tx_type = 'topup' THEN amount_cents
+            WHEN tx_type IN ('refund', 'dispute') THEN -COALESCE(requested_amount_cents, ABS(amount_cents))
+            ELSE amount_cents
+          END
+        ), 0)::bigint AS total_cents
         FROM api_credit_transactions
         WHERE tx_type IN ('topup', 'refund', 'dispute', 'adjustment')
           AND to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM') = ${revenuePeriod}
@@ -82,10 +90,17 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
 
     const subscriptionRevenueUsd = Math.max(0, Number(existingPeriod?.subscriptionRevenue ?? 0) || 0);
     const existingAdRevenueUsd = Math.max(0, Number(existingPeriod?.adRevenue ?? 0) || 0);
+    const existingOtherUsd = Math.max(0, Number(existingPeriod?.otherRevenue ?? 0) || 0);
     const existingApiUsd = Math.max(0, Number(existingPeriod?.enterpriseRevenue ?? 0) || 0);
     const apiRevenueUsd = existingApiUsd > 0 ? existingApiUsd : periodTopupUsd;
 
-    if (ga4Rows.length === 0 && existingAdRevenueUsd <= 0 && subscriptionRevenueUsd <= 0 && apiRevenueUsd <= 0) {
+    if (
+      ga4Rows.length === 0 &&
+      existingAdRevenueUsd <= 0 &&
+      subscriptionRevenueUsd <= 0 &&
+      apiRevenueUsd <= 0 &&
+      existingOtherUsd <= 0
+    ) {
       return { status: 'skipped', revenuePeriod, reason: 'No ad, subscription, or API revenue for period' };
     }
 
@@ -179,37 +194,50 @@ export const syncMonthlyCreatorRevenue = inngest.createFunction(
         }
 
         const result = calculateRevenueDistribution(inputs, monthlyServerCost, undefined, {
-          subscriptionRevenueUsd: subscriptionRevenueUsd + (ga4Rows.length === 0 ? existingAdRevenueUsd : 0),
+          subscriptionRevenueUsd:
+            subscriptionRevenueUsd + existingOtherUsd + (ga4Rows.length === 0 ? existingAdRevenueUsd : 0),
           apiRevenueUsd,
         });
         const effectiveAdRevenueUsd = ga4Rows.length > 0 ? result.totalGrossAdRevenue : existingAdRevenueUsd;
-        const combinedGrossRevenue = effectiveAdRevenueUsd + subscriptionRevenueUsd + apiRevenueUsd;
+        const combinedGrossRevenue =
+          effectiveAdRevenueUsd + subscriptionRevenueUsd + apiRevenueUsd + existingOtherUsd;
 
         const now = new Date();
+        // Keep status as 'calculating' until superadmin reviews subscription/cost entries and explicitly closes the period (VLM-3-03)
         const [revRow] = await tx
           .insert(platformRevenue)
           .values({
             revenuePeriod,
             subscriptionRevenue: subscriptionRevenueUsd.toFixed(4),
             enterpriseRevenue: apiRevenueUsd.toFixed(4),
+            otherRevenue: existingOtherUsd.toFixed(4),
             adRevenue: effectiveAdRevenueUsd.toFixed(4),
             grossRevenue: combinedGrossRevenue.toFixed(4),
             infrastructureCost: infraCost.toFixed(4),
+            aiInferenceCost: aiCost.toFixed(4),
+            paymentProcessingCost: paymentCost.toFixed(4),
+            plagiarismApiCost: plagiarismCost.toFixed(4),
+            otherCosts: otherCost.toFixed(4),
             creatorPool: result.totalCreatorPool.toFixed(4),
             creatorPoolPct: result.creatorPoolPct.toFixed(2),
-            status: 'closed',
+            status: 'calculating',
           })
           .onConflictDoUpdate({
             target: platformRevenue.revenuePeriod,
             where: sql`${platformRevenue.status} NOT IN ('closed', 'audited')`,
             set: {
               enterpriseRevenue: apiRevenueUsd.toFixed(4),
+              otherRevenue: existingOtherUsd.toFixed(4),
               adRevenue: effectiveAdRevenueUsd.toFixed(4),
               grossRevenue: combinedGrossRevenue.toFixed(4),
               infrastructureCost: infraCost.toFixed(4),
+              aiInferenceCost: aiCost.toFixed(4),
+              paymentProcessingCost: paymentCost.toFixed(4),
+              plagiarismApiCost: plagiarismCost.toFixed(4),
+              otherCosts: otherCost.toFixed(4),
               creatorPool: result.totalCreatorPool.toFixed(4),
               creatorPoolPct: result.creatorPoolPct.toFixed(2),
-              status: 'closed',
+              status: 'calculating',
               updatedAt: now,
             },
           })

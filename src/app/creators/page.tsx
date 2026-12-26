@@ -195,7 +195,7 @@ export default function CreatorLandingPage() {
                 </li>
                 <li className="flex items-start gap-3">
                   <CheckCircle2 className="h-5 w-5 text-emerald-500 shrink-0 mt-0.5" />
-                  <span><strong>Encrypted Vault:</strong> Raw articles are kept behind private RAG APIs, safe from unauthorized scrapers.</span>
+                  <span><strong>Protected Human Brain:</strong> Full articles are stored behind Row-Level Security and session-bound Citation Passes, safe from bulk scraping.</span>
                 </li>
               </ul>
             </div>
@@ -322,8 +322,8 @@ export default function CreatorLandingPage() {
                   <PasswordInput
                     id="creator-password"
                     required
-                    minLength={6}
-                    placeholder="At least 6 characters"
+                    minLength={8}
+                    placeholder="At least 8 characters"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                   />

@@ -69,8 +69,14 @@ export function isExternalSearchEngineReferer(referer?: string | null): boolean 
 
 /**
  * Verifies that a citation token is authentic, unexpired, and matches the requested article slug/id.
+ * Interactive chat tokens expire after 30 minutes and can require a matching signed browser session cookie (VLM-4-01).
  */
-export function verifyCitationToken(token?: string, slugOrId?: string, sessionId?: string): boolean {
+export function verifyCitationToken(
+  token?: string,
+  slugOrId?: string,
+  sessionId?: string,
+  options?: { requireSessionMatch?: boolean }
+): boolean {
   if (!token || !slugOrId) return false;
 
   try {
@@ -79,10 +85,18 @@ export function verifyCitationToken(token?: string, slugOrId?: string, sessionId
     const { s, sid, t, h } = parsed ?? {};
     if (typeof s !== 'string' || typeof t !== 'number' || typeof h !== 'string') return false;
     if (!Number.isFinite(t)) return false;
-    if (sessionId && sid && sid !== 'anon' && sid !== sessionId) return false;
+
+    const tokenSid = typeof sid === 'string' && sid.trim() ? sid.trim() : 'anon';
+    const isPaidApiToken = tokenSid.startsWith('api:') || tokenSid.startsWith('mcp:');
+    if (options?.requireSessionMatch && !isPaidApiToken) {
+      if (!sessionId || tokenSid === 'anon' || tokenSid !== sessionId) return false;
+    } else if (sessionId && tokenSid !== 'anon' && tokenSid !== sessionId) {
+      return false;
+    }
 
     const now = Date.now();
-    const MAX_AGE = 24 * 60 * 60 * 1000;
+    // Tight 30-minute TTL limits link-harvesting / bearer-token sharing (VLM-4-01)
+    const MAX_AGE = 30 * 60 * 1000;
     if (t > now + 60_000 || now - t > MAX_AGE) return false;
 
     const normalized = slugOrId.toLowerCase().trim();
@@ -110,6 +124,49 @@ export function verifyCitationToken(token?: string, slugOrId?: string, sessionId
     return crypto.timingSafeEqual(hBuf, expBuf);
   } catch {
     return false;
+  }
+}
+
+/**
+ * Signs an opaque chat session ID into an HttpOnly browser cookie (`veralm_cid`)
+ * so Citation Pass URLs are bound to the originating browser session (VLM-4-01).
+ */
+export function signBrowserSessionCookie(sessionId: string, maxAgeSeconds = 24 * 60 * 60): string {
+  const clean = sessionId.trim().slice(0, 128);
+  const exp = Date.now() + maxAgeSeconds * 1000;
+  const encodedSid = Buffer.from(clean, 'utf8').toString('base64url');
+  const payload = `cid.${encodedSid}.${exp}`;
+  const sig = crypto
+    .createHmac('sha256', getSigningSecret())
+    .update(payload)
+    .digest('hex')
+    .slice(0, 32);
+  return `${payload}.${sig}`;
+}
+
+export function verifyBrowserSessionCookie(cookieValue?: string | null): string | null {
+  if (!cookieValue || typeof cookieValue !== 'string') return null;
+  const parts = cookieValue.split('.');
+  if (parts.length !== 4 || parts[0] !== 'cid') return null;
+  const [, encodedSid, expStr, sig] = parts;
+  const exp = Number(expStr);
+  if (!Number.isFinite(exp) || exp < Date.now()) return null;
+
+  const expected = crypto
+    .createHmac('sha256', getSigningSecret())
+    .update(`cid.${encodedSid}.${expStr}`)
+    .digest('hex')
+    .slice(0, 32);
+
+  const a = Buffer.from(sig, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+
+  try {
+    const decoded = Buffer.from(encodedSid, 'base64url').toString('utf8').trim();
+    return decoded || null;
+  } catch {
+    return null;
   }
 }
 

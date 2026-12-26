@@ -77,6 +77,7 @@ async function getGoogleAccessToken(creds: ServiceAccountCredentials): Promise<s
       grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
       assertion: jwt,
     }).toString(),
+    signal: AbortSignal.timeout(10_000),
   });
 
   const tokenData = (await tokenRes.json()) as { access_token?: string; error_description?: string };

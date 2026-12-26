@@ -13,6 +13,11 @@ function getTaxEncryptionKey(): Buffer {
   }
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
   if (serviceKey) {
+    if (process.env.NODE_ENV === 'production') {
+      console.warn(
+        '[TaxInfo] TAX_ENCRYPTION_KEY is unset; using SUPABASE_SERVICE_ROLE_KEY fallback. Configure a dedicated TAX_ENCRYPTION_KEY for safe rotation.'
+      );
+    }
     return crypto
       .createHmac('sha256', serviceKey)
       .update('veralm-tax-encryption-v1')
@@ -23,6 +28,11 @@ function getTaxEncryptionKey(): Buffer {
   }
   return crypto.createHash('sha256').update('dev-tax-fallback-key').digest();
 }
+
+const SANCTIONED_COUNTRIES = new Set([
+  'KP', 'IR', 'SY', 'CU', 'RU', 'BY',
+  'NORTH KOREA', 'DPRK', 'IRAN', 'SYRIA', 'CUBA', 'RUSSIA', 'BELARUS',
+]);
 
 function encryptTaxValue(plain: string): string {
   const iv = crypto.randomBytes(12);
@@ -54,7 +64,9 @@ function decryptTaxValue(stored: string): string {
 function parseStoredTaxId(raw: string | null): { taxFormType: 'w9' | 'w8ben' | null; taxIdMasked: string | null } {
   if (!raw) return { taxFormType: null, taxIdMasked: null };
   const decrypted = decryptTaxValue(raw);
-  const [prefix, value] = decrypted.includes(':') ? decrypted.split(':', 2) : ['', decrypted];
+  const sepIdx = decrypted.indexOf(':');
+  const prefix = sepIdx >= 0 ? decrypted.slice(0, sepIdx) : '';
+  const value = sepIdx >= 0 ? decrypted.slice(sepIdx + 1) : decrypted;
   const formType = prefix.toLowerCase() === 'w9' ? 'w9' : prefix.toLowerCase() === 'w8ben' ? 'w8ben' : null;
   const clean = value || decrypted;
   const masked = clean.length <= 4 ? '****' : `****${clean.slice(-4)}`;
@@ -64,6 +76,10 @@ function parseStoredTaxId(raw: string | null): { taxFormType: 'w9' | 'w8ben' | n
 export async function GET(request: NextRequest) {
   const auth = await requireCreator(request);
   if ('error' in auth) return auth.error;
+
+  if (await isRateLimited(`tax-info-get:creator:${auth.creatorId}`, 30, { failClosedOnRedisError: true })) {
+    return NextResponse.json({ error: 'Too many requests. Please wait a minute.' }, { status: 429 });
+  }
 
   try {
     const [profile] = await db
@@ -114,8 +130,20 @@ export async function POST(request: NextRequest) {
     if (!taxCountry || taxCountry.length < 2 || taxCountry.length > 80) {
       return NextResponse.json({ error: 'Valid tax country is required.' }, { status: 400 });
     }
+    if (SANCTIONED_COUNTRIES.has(taxCountry.toUpperCase())) {
+      return NextResponse.json(
+        { error: 'Creator payouts are not supported for this jurisdiction due to sanctions compliance.' },
+        { status: 400 }
+      );
+    }
     if (!taxId || taxId.length < 4 || taxId.length > 40) {
       return NextResponse.json({ error: 'Valid TIN / SSN / Foreign Tax ID is required.' }, { status: 400 });
+    }
+    if (taxFormType === 'w9' && !/^(?:\d{3}-?\d{2}-?\d{4}|\d{2}-?\d{7})$/.test(taxId)) {
+      return NextResponse.json(
+        { error: 'W-9 requires a valid 9-digit US SSN (XXX-XX-XXXX) or EIN (XX-XXXXXXX).' },
+        { status: 400 }
+      );
     }
 
     const [updated] = await db
