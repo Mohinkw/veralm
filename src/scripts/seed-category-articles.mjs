@@ -120,7 +120,7 @@ const pairCooldown = new Map();
 let pairCursor = KEY_OFFSET;
 
 const PRIMARY_MODELS = ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite'];
-const BONUS_MODELS = ['gemini-3-flash-preview', 'gemini-3.8-flash', 'gemini-flash-latest'];
+const BONUS_MODELS = ['gemini-3.8-flash', 'gemini-flash-latest'];
 
 function buildCandidates(modelsOverride = null) {
   const list = modelsOverride || [...PRIMARY_MODELS, ...BONUS_MODELS];
@@ -148,7 +148,8 @@ function buildCandidates(modelsOverride = null) {
 
 async function callGemini(prompt, modelsOverride = null, maxOutputTokens = 8192, jsonMode = false) {
   if (!keys.length) throw new Error('No Gemini API keys configured.');
-  for (let cycle = 0; cycle < 20; cycle++) {
+  const safePrompt = String(prompt).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uD800-\uDFFF]/g, ' ');
+  for (let cycle = 0; cycle < 3; cycle++) {
     let sawTransient = false;
     const candidates = buildCandidates(modelsOverride);
     const now = Date.now();
@@ -163,19 +164,23 @@ async function callGemini(prompt, modelsOverride = null, maxOutputTokens = 8192,
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            contents: [{ role: 'user', parts: [{ text: safePrompt }] }],
             generationConfig,
           }),
-          signal: AbortSignal.timeout(35_000),
+          signal: AbortSignal.timeout(25_000),
         });
         if (res.status === 429) {
           sawTransient = true;
-          pairCooldown.set(pairKey, Date.now() + 90_000);
+          pairCooldown.set(pairKey, Date.now() + 30_000);
           continue;
         }
-        if (res.status === 403 || res.status === 400) {
+        if (res.status === 401 || res.status === 403) {
           // Suspended or invalid key/project: cool down for 6 hours
           pairCooldown.set(pairKey, Date.now() + 6 * 3600_000);
+          continue;
+        }
+        if (res.status === 400) {
+          // Bad request for this prompt/config — NEVER blacklist the key
           continue;
         }
         if (res.status === 404) {
@@ -193,10 +198,10 @@ async function callGemini(prompt, modelsOverride = null, maxOutputTokens = 8192,
         sawTransient = true;
       }
     }
-    if (sawTransient) {
-      console.warn(`[Backoff][${WORKER_ID || 'main'}] Rate-limit or network timeout; sleeping 45s before retry...`);
-      await new Promise((r) => setTimeout(r, 45_000));
-    } else {
+    if (sawTransient && cycle < 2) {
+      console.warn(`[Backoff][${WORKER_ID || 'main'}] Rate-limit or network timeout; sleeping 15s before retry...`);
+      await new Promise((r) => setTimeout(r, 15_000));
+    } else if (!sawTransient) {
       break;
     }
   }
@@ -225,7 +230,7 @@ async function embedText(text) {
         }
       );
       if (res.status === 429) {
-        pairCooldown.set(pairKey, Date.now() + 90_000);
+        pairCooldown.set(pairKey, Date.now() + 30_000);
         continue;
       }
       if (res.status === 403 || res.status === 400) {
@@ -838,7 +843,7 @@ async function main() {
   const regenMap = REGEN_FILE && fs.existsSync(REGEN_FILE)
     ? JSON.parse(fs.readFileSync(REGEN_FILE, 'utf8'))
     : null;
-  const globalTracked = loadAllTrackedIds(regenMap ? 'r' : null);
+  const globalTracked = loadAllTrackedIds(regenMap ? (WORKER_ID ? WORKER_ID[0] : 'r') : null);
 
   if (PUBLISH_MODE) {
     await publishApproved(tracker, curators);
@@ -1052,7 +1057,7 @@ async function main() {
       saveTracker(tracker);
       console.log(`  -> [${WORKER_ID || 'main'}] ${status} (${quality.wordCount} words, score=${quality.composite})${veralmUrl && status === 'published' ? ` | ${veralmUrl}` : ''}`);
       if (quality.passed) generated += 1;
-      await new Promise((r) => setTimeout(r, 800));
+      await new Promise((r) => setTimeout(r, 200));
     }
   }
   } finally {

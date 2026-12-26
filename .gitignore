@@ -57,3 +57,5 @@ marketing/**/*.mp3
 veralm-audit.zip
 veralm-audit-code.txt
 BUG_AUDIT_PROMPT.md
+__pycache__/
+*.pyc

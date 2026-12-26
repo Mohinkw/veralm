@@ -25,12 +25,26 @@ def launch_browser(p):
     )
 
 
+BLOCKED_RESOURCE_TYPES = {"image", "media", "font", "stylesheet"}
+
+
+def new_light_page(ctx):
+    page = ctx.new_page()
+    page.route(
+        "**/*",
+        lambda route: route.abort()
+        if route.request.resource_type in BLOCKED_RESOURCE_TYPES
+        else route.continue_(),
+    )
+    return page
+
+
 def search_web(query: str, limit: int = 14):
     with sync_playwright() as p:
         browser = launch_browser(p)
         try:
             ctx = browser.new_context(user_agent=UA, locale="en-US")
-            page = ctx.new_page()
+            page = new_light_page(ctx)
             url = f"https://duckduckgo.com/?q={query}&ia=web"
             page.goto(url, wait_until="domcontentloaded", timeout=20000)
             page.wait_for_timeout(2500)
@@ -48,7 +62,7 @@ def fetch_page(target_url: str):
         browser = launch_browser(p)
         try:
             ctx = browser.new_context(user_agent=UA, locale="en-US")
-            page = ctx.new_page()
+            page = new_light_page(ctx)
             page.goto(target_url, wait_until="domcontentloaded", timeout=20000)
             page.wait_for_timeout(1500)
             html = page.content()
