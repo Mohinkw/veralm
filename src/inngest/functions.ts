@@ -104,13 +104,7 @@ export const verifyArticle = inngest.createFunction(
             .returning({ id: articles.id });
 
           if (!updated) return false;
-
-          if (nextStatus === 'approved') {
-            await tx
-              .update(creatorProfiles)
-              .set({ totalArticlesApproved: sql`${creatorProfiles.totalArticlesApproved} + 1` })
-              .where(eq(creatorProfiles.id, article.creatorId));
-          }
+          // total_articles_approved is maintained authoritatively by DB trigger trg_sync_creator_approved_article_count
           return true;
         });
       });

@@ -185,11 +185,6 @@ export async function POST(request: NextRequest) {
     }
 
     if (finalStatus === 'approved') {
-      await executeRawSQL(
-        `UPDATE creator_profiles SET total_articles_approved = total_articles_approved + 1 WHERE id = $1`,
-        [auth.creatorId]
-      ).catch(() => null);
-
       await dispatchArticleEmbedding(createdArticle.id, rawContent, {
         title: rawTitle,
         articleVersion: 1,

@@ -173,10 +173,6 @@ async function handle(request: NextRequest, { params }: Context) {
       }
 
       if (nextStatus === 'approved') {
-        await executeRawSQL(
-          `UPDATE creator_profiles SET total_articles_approved = total_articles_approved + 1 WHERE id = $1`,
-          [creatorId]
-        ).catch(() => null);
         await dispatchArticleEmbedding(id, nextContent, {
           title: nextTitle,
           articleVersion: Number(pubUpdated.version_number || 1),
@@ -305,10 +301,6 @@ async function handle(request: NextRequest, { params }: Context) {
         });
         await invalidateQueryCacheForArticle(id).catch(() => null);
       } else {
-        await executeRawSQL(
-          `UPDATE creator_profiles SET total_articles_approved = GREATEST(0, total_articles_approved - 1) WHERE id = $1`,
-          [creatorId]
-        ).catch(() => null);
         await deleteArticleEmbeddings(id).catch(() => null);
         await invalidateQueryCacheForArticle(id).catch(() => null);
       }
@@ -344,10 +336,6 @@ async function handle(request: NextRequest, { params }: Context) {
         { status: 409 }
       );
     }
-    await executeRawSQL(
-      `UPDATE creator_profiles SET total_articles_approved = GREATEST(0, total_articles_approved - 1) WHERE id = $1`,
-      [creatorId]
-    ).catch(() => null);
     await deleteArticleEmbeddings(id).catch(() => null);
     await invalidateQueryCacheForArticle(id).catch(() => null);
     return NextResponse.json({ effectiveAt: data.withdrawal_effective_at });

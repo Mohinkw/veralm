@@ -113,16 +113,7 @@ export async function reviewArticle(
 
       if (!article) return { status: 'not_found' as const };
 
-      if (action === 'approve' && prior.status !== 'approved') {
-        await tx
-          .update(creatorProfiles)
-          .set({
-            totalArticlesApproved: sql`${creatorProfiles.totalArticlesApproved} + 1`,
-            updatedAt: new Date(),
-          })
-          .where(eq(creatorProfiles.id, article.creatorId));
-      }
-
+      // total_articles_approved is maintained authoritatively by DB trigger trg_sync_creator_approved_article_count
       await tx.insert(auditLog).values({
         actorId: auth.account!.id,
         actorRole: auth.account!.role,
