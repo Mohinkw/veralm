@@ -231,6 +231,12 @@ export async function generateChatAnswer(
         if (isKeyOnCooldown(currentKey)) continue;
         const genAI = new GoogleGenerativeAI(currentKey);
         attempts++;
+        const attemptController = new AbortController();
+        const forwardAbort = () => attemptController.abort();
+        if (options?.signal) {
+          if (options.signal.aborted) break;
+          options.signal.addEventListener("abort", forwardAbort, { once: true });
+        }
         try {
           const model = genAI.getGenerativeModel({
             model: modelName,
@@ -241,11 +247,12 @@ export async function generateChatAnswer(
             systemInstruction: systemPrompt,
           });
 
+          const reqOpts = { signal: attemptController.signal };
           const rawPromise =
             geminiHistory.length > 0
-              ? model.startChat({ history: geminiHistory }).sendMessage(userPrompt)
-              : model.generateContent(userPrompt);
-          const result = await withTimeout(rawPromise, 20_000, options?.signal);
+              ? model.startChat({ history: geminiHistory }).sendMessage(userPrompt, reqOpts)
+              : model.generateContent(userPrompt, reqOpts);
+          const result = await withTimeout(rawPromise, 20_000, attemptController.signal);
           const answer = result.response.text();
 
           if (answer && answer.trim()) {
@@ -263,11 +270,15 @@ export async function generateChatAnswer(
             };
           }
         } catch (err: unknown) {
+          attemptController.abort();
+          if (options?.signal?.aborted) break;
           const msg = err instanceof Error ? err.message : String(err);
           markKeyErrorCooldown(currentKey, msg);
           console.warn(
             `[AI Providers] Gemini key #${keyIndex + 1} (${modelName}) unavailable: ${msg.slice(0, 140)}`
           );
+        } finally {
+          options?.signal?.removeEventListener("abort", forwardAbort);
         }
       }
     }
@@ -348,6 +359,16 @@ export async function* generateChatAnswerStream(
         attempts++;
         let emittedAny = false;
         let fullText = "";
+        let iterator: AsyncIterator<{
+          text: () => string;
+          candidates?: Array<{ finishReason?: unknown }>;
+        }> | null = null;
+        const attemptController = new AbortController();
+        const forwardAbort = () => attemptController.abort();
+        if (options?.signal) {
+          if (options.signal.aborted) break;
+          options.signal.addEventListener("abort", forwardAbort, { once: true });
+        }
         try {
           const model = genAI.getGenerativeModel({
             model: modelName,
@@ -358,18 +379,31 @@ export async function* generateChatAnswerStream(
             systemInstruction: systemPrompt,
           });
 
+          const reqOpts = { signal: attemptController.signal };
           const streamPromise =
             geminiHistory.length > 0
-              ? model.startChat({ history: geminiHistory }).sendMessageStream(userPrompt)
-              : model.generateContentStream(userPrompt);
-          const streamResult = await withTimeout(streamPromise, 20_000, options?.signal);
+              ? model.startChat({ history: geminiHistory }).sendMessageStream(userPrompt, reqOpts)
+              : model.generateContentStream(userPrompt, reqOpts);
+
+          // @google/generative-ai tees the SSE body into `stream` and a background `response` promise.
+          // Always attach a rejection handler to `response` immediately so mid-stream read errors
+          // or aborts cannot escape as Node unhandledRejection events (VERALM-G).
+          streamPromise.then(
+            (res) => {
+              res.response.catch(() => {});
+            },
+            () => {}
+          );
+
+          const streamResult = await withTimeout(streamPromise, 20_000, attemptController.signal);
+          streamResult.response.catch(() => {});
 
           let lastFinishReason: string | undefined;
-          const iterator = streamResult.stream[Symbol.asyncIterator]();
+          iterator = streamResult.stream[Symbol.asyncIterator]();
           while (true) {
-            if (options?.signal?.aborted) break;
+            if (attemptController.signal.aborted) break;
             // Enforce per-chunk idle timeout so stalled upstream streams cannot hang serverless functions (VLM-4-04)
-            const nextChunk = await withTimeout(iterator.next(), 15_000, options?.signal);
+            const nextChunk = await withTimeout(iterator.next(), 15_000, attemptController.signal);
             if (nextChunk.done) break;
             const chunk = nextChunk.value;
             const candidateReason = chunk.candidates?.[0]?.finishReason;
@@ -398,6 +432,19 @@ export async function* generateChatAnswerStream(
             return;
           }
         } catch (err: unknown) {
+          attemptController.abort();
+          if (options?.signal?.aborted) {
+            if (emittedAny && fullText.trim()) {
+              yield {
+                type: "done",
+                answer: fullText.trim(),
+                modelUsed: modelName,
+                source: "gemini",
+                truncated: true,
+              };
+            }
+            return;
+          }
           const msg = err instanceof Error ? err.message : String(err);
           markKeyErrorCooldown(currentKey, msg);
           console.warn(
@@ -412,6 +459,11 @@ export async function* generateChatAnswerStream(
               truncated: true,
             };
             return;
+          }
+        } finally {
+          options?.signal?.removeEventListener("abort", forwardAbort);
+          if (iterator?.return) {
+            iterator.return().catch(() => {});
           }
         }
       }

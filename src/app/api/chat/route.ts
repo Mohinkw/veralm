@@ -321,9 +321,17 @@ export async function POST(request: NextRequest) {
     // 2. Streaming SSE path
     if (wantStream) {
       let closed = false;
+      const streamAbortController = new AbortController();
+      const onRequestAbort = () => streamAbortController.abort();
+      if (request.signal.aborted) {
+        streamAbortController.abort();
+      } else {
+        request.signal.addEventListener('abort', onRequestAbort, { once: true });
+      }
       const streamBody = new ReadableStream({
         cancel() {
           closed = true;
+          streamAbortController.abort();
         },
         async start(controller) {
           const safeEnqueue = (event: string, data: unknown) => {
@@ -356,7 +364,7 @@ export async function POST(request: NextRequest) {
             const searchQuery = isMeta
               ? cleanQuery
               : safeHistory.length > 0
-                ? await rewriteFollowUpQuery(cleanQuery, safeHistory, request.signal)
+                ? await rewriteFollowUpQuery(cleanQuery, safeHistory, streamAbortController.signal)
                 : cleanQuery;
 
             const { vaultResults, vaultSource } = isMeta
@@ -383,9 +391,9 @@ export async function POST(request: NextRequest) {
               history: safeHistory,
               regionHint,
               deepMode,
-              signal: request.signal,
+              signal: streamAbortController.signal,
             })) {
-              if (closed || request.signal.aborted) {
+              if (closed || streamAbortController.signal.aborted) {
                 streamTruncated = true;
                 break;
               }
@@ -454,13 +462,14 @@ export async function POST(request: NextRequest) {
               vault_source: citedRows.length > 0 ? vaultSource : 'none',
             });
           } catch (err) {
-            if (!closed && !request.signal.aborted) {
+            if (!closed && !streamAbortController.signal.aborted) {
               console.error('[Search SSE] Stream failed:', err);
               safeEnqueue('error', {
                 error: 'Streaming response interrupted. Please try again.',
               });
             }
           } finally {
+            request.signal.removeEventListener('abort', onRequestAbort);
             safeClose();
           }
         },
