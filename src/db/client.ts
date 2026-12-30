@@ -45,40 +45,66 @@ const pool = new Pool({
   idleTimeoutMillis: 5_000,
   connectionTimeoutMillis: 4_000,
   statement_timeout: 8_000,
+  allowExitOnIdle: true,
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 10_000,
 });
 
-// Prevent idle pooled socket drops (e.g. Supavisor restarts) from crashing Node as uncaughtException
+// Prevent idle pooled socket drops (e.g. Supavisor restarts or frozen Vercel lambdas) from crashing Node
 pool.on('error', (err) => {
   console.error('[DB Pool] Idle client error:', err?.message || err);
 });
+
+const TRANSIENT_SOCKET_RE =
+  /connection terminated unexpectedly|econnreset|etimedout|epipe|socket hang up|client has encountered a connection error|server closed the connection unexpectedly/i;
+
+function isReadOnlySql(sql: string): boolean {
+  const cleaned = sql.replace(/^\s*(?:--[^\n]*\n|\/\*[\s\S]*?\*\/\s*)*/g, '').trimStart();
+  if (/^SELECT\b/i.test(cleaned)) return true;
+  if (/^WITH\b/i.test(cleaned) && !/\b(INSERT|UPDATE|DELETE|MERGE|ALTER|DROP|TRUNCATE)\b/i.test(cleaned)) {
+    return true;
+  }
+  return false;
+}
 
 export const db = drizzle(pool, { schema });
 
 export type DB = typeof db;
 
-// Helper to execute raw SQL safely using bounded pool connections
+// Helper to execute raw SQL safely via pool.query with single transparent retry for read queries on stale sockets
 export async function executeRawSQL(sql: string, params: unknown[] = []) {
-  const client = await pool.connect();
   try {
-    return await client.query(sql, params);
-  } finally {
-    client.release();
+    return await pool.query(sql, params);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (TRANSIENT_SOCKET_RE.test(msg) && isReadOnlySql(sql)) {
+      return await pool.query(sql, params);
+    }
+    throw err;
   }
 }
 
 // Helper to run multi-step raw SQL operations inside a single database transaction
 export async function withTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect();
+  const onClientError = (err: Error) => {
+    console.error('[DB Pool] Checked-out client error:', err?.message || err);
+  };
+  client.on('error', onClientError);
+  let releaseErr: Error | undefined;
   try {
     await client.query('BEGIN');
     const result = await fn(client);
     await client.query('COMMIT');
     return result;
   } catch (err) {
+    releaseErr = err instanceof Error ? err : new Error(String(err));
     await client.query('ROLLBACK').catch(() => null);
     throw err;
   } finally {
-    client.release();
+    client.off('error', onClientError);
+    // Destroy broken/errored sockets instead of returning them to the pool
+    client.release(releaseErr);
   }
 }
 
