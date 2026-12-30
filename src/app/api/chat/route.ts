@@ -79,6 +79,13 @@ function encodeSseEvent(event: string, data: unknown): Uint8Array {
   return new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
+function withTimeBudget<T>(promise: Promise<T>, fallback: T, ms: number): Promise<T> {
+  return Promise.race([
+    promise.catch(() => fallback),
+    new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms)),
+  ]);
+}
+
 export async function POST(request: NextRequest) {
   let body: Record<string, unknown>;
   try {
@@ -238,9 +245,13 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // 1. Check semantic/exact query_cache for single-turn queries
+    // 1. Check semantic/exact query_cache for single-turn queries (bounded so slow DB never blocks streaming)
     if (safeHistory.length === 0) {
-      const cached = await lookupQueryCache(cleanQuery, categorySlug, deepMode, regionHint);
+      const cached = await withTimeBudget(
+        lookupQueryCache(cleanQuery, categorySlug, deepMode, regionHint),
+        null,
+        1_800
+      );
       if (cached) {
         const latencyMs = Date.now() - startTime;
         const citations = cached.vaultRows.map((r, i) => mapCitation(r, i, effectiveSessionId, allowCitationToken));
@@ -428,26 +439,34 @@ export async function POST(request: NextRequest) {
             const latencyMs = Date.now() - startTime;
             const queryId = streamTruncated
               ? undefined
-              : await recordSearchAttribution({
-                  sessionId: effectiveSessionId,
-                  userId,
-                  cleanQuery,
-                  answer: finalAnswer,
-                  latencyMs,
-                  modelUsed: finalModel,
-                  aiSource: finalAiSource,
-                  wasCached: false,
-                  subscriptionQuery: isProSubscription,
-                  vaultResults: citedRows,
-                });
+              : await withTimeBudget(
+                  recordSearchAttribution({
+                    sessionId: effectiveSessionId,
+                    userId,
+                    cleanQuery,
+                    answer: finalAnswer,
+                    latencyMs,
+                    modelUsed: finalModel,
+                    aiSource: finalAiSource,
+                    wasCached: false,
+                    subscriptionQuery: isProSubscription,
+                    vaultResults: citedRows,
+                  }),
+                  undefined,
+                  3_500
+                );
 
             if (!streamTruncated && safeHistory.length === 0 && finalAiSource === 'gemini' && citedRows.length > 0) {
-              await storeQueryCache(cleanQuery, categorySlug, deepMode, {
-                answer: finalAnswer,
-                vaultRows: citedRows,
-                vaultSource,
-                modelUsed: finalModel,
-              }, regionHint);
+              await withTimeBudget(
+                storeQueryCache(cleanQuery, categorySlug, deepMode, {
+                  answer: finalAnswer,
+                  vaultRows: citedRows,
+                  vaultSource,
+                  modelUsed: finalModel,
+                }, regionHint),
+                undefined,
+                2_000
+              );
             }
 
             const feedbackToken = queryId ? createFeedbackToken(queryId, effectiveSessionId) : undefined;

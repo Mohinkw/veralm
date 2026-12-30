@@ -18,14 +18,14 @@ const ENABLE_OPENAI_FALLBACK = false;
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
 const OPENAI_CHAT_MODEL = process.env.OPENAI_CHAT_MODEL || "gpt-4o-mini";
 
-// Prioritized list of pinned Gemini models to try per key before rotating (no floating aliases)
+// Prioritized list of active Gemini models to try per key before rotating
 const GEMINI_CANDIDATES = Array.from(
   new Set([
     "gemini-3.1-flash-lite",
     "gemini-3.5-flash-lite",
     DEFAULT_GEMINI_MODEL,
-    "gemini-2.5-flash-lite",
-    "gemini-2.5-flash",
+    "gemini-3.1-flash-lite-preview",
+    "gemini-flash-lite-latest",
   ])
 );
 
@@ -489,10 +489,13 @@ export async function generateEmbedding(text: string): Promise<number[] | null> 
 
   const totalKeys = geminiKeys.length;
   const input = trimmed.slice(0, 8000);
+  let attempts = 0;
 
-  for (let offset = 0; offset < totalKeys; offset++) {
+  for (let offset = 0; offset < totalKeys && attempts < 3; offset++) {
     const keyIndex = (currentKeyCursor + offset) % totalKeys;
     const apiKey = geminiKeys[keyIndex];
+    if (isKeyOnCooldown(apiKey)) continue;
+    attempts++;
 
     try {
       const res = await fetch(
@@ -508,7 +511,7 @@ export async function generateEmbedding(text: string): Promise<number[] | null> 
             content: { parts: [{ text: input }] },
             outputDimensionality: EMBEDDING_DIMENSIONS,
           }),
-          signal: AbortSignal.timeout(10_000),
+          signal: AbortSignal.timeout(4_000),
         }
       );
 
@@ -520,13 +523,13 @@ export async function generateEmbedding(text: string): Promise<number[] | null> 
           return values;
         }
       } else {
+        markKeyErrorCooldown(apiKey, `HTTP ${res.status}`);
         console.warn(`[AI Providers] Embedding key #${keyIndex + 1} HTTP ${res.status}`);
       }
     } catch (err: unknown) {
-      console.warn(
-        `[AI Providers] Embedding key #${keyIndex + 1} failed:`,
-        err instanceof Error ? err.message : err
-      );
+      const msg = err instanceof Error ? err.message : String(err);
+      markKeyErrorCooldown(apiKey, msg);
+      console.warn(`[AI Providers] Embedding key #${keyIndex + 1} failed:`, msg);
     }
   }
 

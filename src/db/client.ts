@@ -41,10 +41,15 @@ const pool = new Pool({
     : process.env.NODE_ENV === 'production'
       ? { rejectUnauthorized: true }
       : false,
-  max: Number(process.env.PG_POOL_MAX ?? 5) || 5,
-  idleTimeoutMillis: 10_000,
-  connectionTimeoutMillis: 5_000,
-  statement_timeout: 15_000,
+  max: Number(process.env.PG_POOL_MAX ?? (process.env.NODE_ENV === 'production' ? 2 : 5)) || 2,
+  idleTimeoutMillis: 5_000,
+  connectionTimeoutMillis: 4_000,
+  statement_timeout: 8_000,
+});
+
+// Prevent idle pooled socket drops (e.g. Supavisor restarts) from crashing Node as uncaughtException
+pool.on('error', (err) => {
+  console.error('[DB Pool] Idle client error:', err?.message || err);
 });
 
 export const db = drizzle(pool, { schema });

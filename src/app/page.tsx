@@ -576,8 +576,23 @@ export default function AIChatPage() {
             }
           }
         } else {
-          const data = await res.json();
-          if (!res.ok) throw new Error(data.error || 'Failed to generate response');
+          const rawText = await res.text();
+          let data: any = null;
+          if (contentType.includes('application/json')) {
+            try {
+              data = JSON.parse(rawText);
+            } catch {
+              data = null;
+            }
+          }
+          if (!res.ok || !data || typeof data.answer !== 'string') {
+            throw new Error(
+              data?.error ||
+                (res.status >= 500
+                  ? 'The server took too long to respond. Please try again in a moment.'
+                  : 'Failed to generate response')
+            );
+          }
           finalText = data.answer;
           finalPayload = data;
           setMessages(prev =>
@@ -609,9 +624,13 @@ export default function AIChatPage() {
           }).catch(() => null);
         }
       } catch (err: any) {
+        // If the answer already streamed in full before the tail connection closed, keep it cleanly
+        if (finalText.trim()) {
+          return;
+        }
         // Retry once via non-streaming JSON if the SSE stream dropped before producing text
         const msg = String(err?.message || '');
-        if (!finalText && /network|failed to fetch|load failed|aborted|stream/i.test(msg)) {
+        if (/network|failed to fetch|load failed|aborted|stream|took too long/i.test(msg)) {
           try {
             const cat = categoryOverride !== undefined ? categoryOverride : activeCategory;
             const fallbackRes = await fetch('/api/chat', {
@@ -626,7 +645,16 @@ export default function AIChatPage() {
                 ...(cat ? { category: cat } : {}),
               }),
             });
-            const fallbackData = await fallbackRes.json();
+            const fbType = fallbackRes.headers.get('content-type') || '';
+            const fbRaw = await fallbackRes.text();
+            let fallbackData: any = null;
+            if (fbType.includes('application/json')) {
+              try {
+                fallbackData = JSON.parse(fbRaw);
+              } catch {
+                fallbackData = null;
+              }
+            }
             if (fallbackRes.ok && fallbackData?.answer) {
               setMessages(prev =>
                 prev.map(m =>

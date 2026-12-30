@@ -116,14 +116,22 @@ export function mapArticle(
   };
 }
 
+const FTS_STOPWORDS = new Set([
+  'what', 'when', 'where', 'which', 'while', 'about', 'after', 'before', 'could', 'would',
+  'should', 'their', 'there', 'these', 'those', 'through', 'under', 'using', 'does', 'from',
+  'have', 'into', 'just', 'like', 'make', 'more', 'most', 'only', 'other', 'over', 'some',
+  'such', 'than', 'that', 'them', 'then', 'they', 'this', 'very', 'want', 'were', 'will',
+  'with', 'your', 'explain', 'tell', 'give', 'write', 'please', 'help', 'best', 'good',
+]);
+
 function buildOrTsQueryText(query: string): string {
   const tokens = query
     .normalize('NFKC')
     .toLowerCase()
     .split(/[^\p{L}\p{M}\p{N}]+/u)
-    .filter((t) => t.length >= 3)
-    .slice(0, 10);
-  return tokens.join(' OR ');
+    .filter((t) => t.length >= 4 && !FTS_STOPWORDS.has(t));
+  const unique = Array.from(new Set(tokens)).slice(0, 5);
+  return unique.join(' OR ');
 }
 
 function pickIlikeToken(query: string): string | null {
@@ -193,60 +201,74 @@ export async function searchKnowledgeBase(
       const embedding = await generateEmbedding(trimmed);
       if (!embedding) return [];
       const vecLiteral = `[${embedding.join(',')}]`;
-      const params: unknown[] = [vecLiteral, candidateLimit];
+      // Inner top-K on article_embeddings lets Postgres use idx_embeddings_hnsw directly
+      // instead of scanning all embedding rows on disk (prevents Disk IO exhaustion).
+      const hnswProbeLimit = categorySlug ? Math.max(candidateLimit * 10, 120) : Math.max(candidateLimit * 5, 60);
+      const params: unknown[] = [vecLiteral, candidateLimit * 2, hnswProbeLimit];
       const catClause = categorySlug ? `AND c.slug = $${params.push(categorySlug)}` : '';
 
       const vecSql = `
-        WITH matched_chunks AS (
+        WITH nearest AS (
           SELECT
-            a.id AS article_id,
-            a.title,
-            a.slug,
-            a.excerpt,
+            ae.article_id,
             ae.chunk_index,
             ae.chunk_text,
-            a.approved_at,
-            a.freshness_status,
-            a.version_number,
-            a.composite_quality_score,
-            COALESCE(cp.display_name, 'Verified Contributor') AS author_name,
-            COALESCE(cp.slug, 'author') AS author_slug,
-            cp.verified_domain,
-            (1 - (ae.embedding <=> $1::vector))::float AS similarity,
-            ROW_NUMBER() OVER (PARTITION BY a.id ORDER BY (ae.embedding <=> $1::vector) ASC) AS rn
+            ae.article_version,
+            ae.embedding_model,
+            (ae.embedding <=> $1::vector) AS dist
           FROM article_embeddings ae
-          INNER JOIN articles a ON ae.article_id = a.id
-          LEFT JOIN creator_profiles cp ON a.creator_id = cp.id
-          LEFT JOIN categories c ON a.category_id = c.id
-          WHERE a.status = 'approved'
-            AND a.licensing_status = 'active'
-            AND a.freshness_status NOT IN ('outdated', 'superseded', 'flagged')
-            AND (a.withdrawal_effective_at IS NULL OR a.withdrawal_effective_at > NOW())
-            AND (a.expires_at IS NULL OR a.expires_at > NOW())
-            AND (cp.is_active IS NULL OR cp.is_active = true)
-            AND ae.embedding IS NOT NULL
-            AND ae.embedding_model = 'gemini-embedding-001'
-            AND ae.article_version = a.version_number
-            AND (1 - (ae.embedding <=> $1::vector)) >= 0.65
-            ${catClause}
+          WHERE ae.embedding IS NOT NULL
+          ORDER BY ae.embedding <=> $1::vector ASC
+          LIMIT $3
         )
-        SELECT *
-        FROM matched_chunks
-        WHERE rn <= 2
+        SELECT
+          a.id AS article_id,
+          a.title,
+          a.slug,
+          a.excerpt,
+          ae.chunk_index,
+          ae.chunk_text,
+          a.approved_at,
+          a.freshness_status,
+          a.version_number,
+          a.composite_quality_score,
+          COALESCE(cp.display_name, 'Verified Contributor') AS author_name,
+          COALESCE(cp.slug, 'author') AS author_slug,
+          cp.verified_domain,
+          (1 - ae.dist)::float AS similarity
+        FROM nearest ae
+        INNER JOIN articles a ON ae.article_id = a.id
+        LEFT JOIN creator_profiles cp ON a.creator_id = cp.id
+        LEFT JOIN categories c ON a.category_id = c.id
+        WHERE a.status = 'approved'
+          AND a.licensing_status = 'active'
+          AND a.freshness_status NOT IN ('outdated', 'superseded', 'flagged')
+          AND (a.withdrawal_effective_at IS NULL OR a.withdrawal_effective_at > NOW())
+          AND (a.expires_at IS NULL OR a.expires_at > NOW())
+          AND (cp.is_active IS NULL OR cp.is_active = true)
+          AND ae.embedding_model = 'gemini-embedding-001'
+          AND ae.article_version = a.version_number
+          AND (1 - ae.dist) >= 0.65
+          ${catClause}
         ORDER BY similarity DESC
         LIMIT $2;
       `;
 
-      const vecRes = await executeRawSQL(vecSql, [vecLiteral, candidateLimit * 2, ...params.slice(2)]);
+      const vecRes = await executeRawSQL(vecSql, params);
       const rawRows = (vecRes?.rows as SearchVaultRow[]) || [];
       // Merge up to 2 top chunks per article so each source stays distinct while providing full context
       const mergedByArticle = new Map<string, SearchVaultRow>();
+      const chunkCounts = new Map<string, number>();
       for (const row of rawRows) {
+        const count = chunkCounts.get(row.article_id) ?? 0;
+        if (count >= 2) continue;
         const existing = mergedByArticle.get(row.article_id);
         if (!existing) {
           mergedByArticle.set(row.article_id, { ...row });
+          chunkCounts.set(row.article_id, 1);
         } else if (row.chunk_text && existing.chunk_text && !existing.chunk_text.includes(row.chunk_text)) {
           existing.chunk_text = `${existing.chunk_text}\n\n${row.chunk_text}`;
+          chunkCounts.set(row.article_id, count + 1);
         }
       }
       return Array.from(mergedByArticle.values()).slice(0, candidateLimit);
@@ -258,51 +280,8 @@ export async function searchKnowledgeBase(
 
   const sparsePromise = (async (): Promise<SearchVaultRow[]> => {
     if (!trimmed) return [];
-    try {
-      const orText = buildOrTsQueryText(trimmed);
-      const ilikeToken = pickIlikeToken(trimmed);
-      const params: unknown[] = [trimmed, orText || trimmed, ilikeToken, candidateLimit];
-      const catClause = categorySlug ? `AND c.slug = $${params.push(categorySlug)}` : '';
-
-      const ftsSql = `
-        SELECT
-          a.id AS article_id,
-          a.title,
-          a.slug,
-          a.excerpt,
-          a.content AS full_content,
-          a.approved_at,
-          a.freshness_status,
-          a.version_number,
-          a.composite_quality_score,
-          COALESCE(cp.display_name, 'Verified Contributor') AS author_name,
-          COALESCE(cp.slug, 'author') AS author_slug,
-          cp.verified_domain,
-          (
-            ts_rank_cd(a.search_vector, websearch_to_tsquery('english', $1)) * 2.0 +
-            ts_rank_cd(a.search_vector, websearch_to_tsquery('english', $2))
-          ) AS rank_score
-        FROM articles a
-        LEFT JOIN creator_profiles cp ON a.creator_id = cp.id
-        LEFT JOIN categories c ON a.category_id = c.id
-        WHERE a.status = 'approved'
-          AND a.licensing_status = 'active'
-          AND a.freshness_status NOT IN ('outdated', 'superseded', 'flagged')
-          AND (a.withdrawal_effective_at IS NULL OR a.withdrawal_effective_at > NOW())
-          AND (a.expires_at IS NULL OR a.expires_at > NOW())
-          AND (cp.is_active IS NULL OR cp.is_active = true)
-          ${catClause}
-          AND (
-            (a.search_vector @@ websearch_to_tsquery('english', $1) AND ts_rank_cd(a.search_vector, websearch_to_tsquery('english', $1)) >= 0.04)
-            OR (a.search_vector @@ websearch_to_tsquery('english', $2) AND ts_rank_cd(a.search_vector, websearch_to_tsquery('english', $2)) >= 0.04)
-            OR ($3::text IS NOT NULL AND a.title ILIKE '%' || $3 || '%')
-          )
-        ORDER BY rank_score DESC, a.composite_quality_score DESC NULLS LAST, a.approved_at DESC
-        LIMIT $4;
-      `;
-
-      const dbRes = await executeRawSQL(ftsSql, params);
-      return (dbRes?.rows || []).map((row: Record<string, unknown>) => ({
+    const mapSparseRows = (rows: Record<string, unknown>[]): SearchVaultRow[] =>
+      rows.map((row) => ({
         article_id: String(row.article_id),
         title: String(row.title),
         slug: typeof row.slug === 'string' ? row.slug : undefined,
@@ -320,6 +299,113 @@ export async function searchKnowledgeBase(
         verified_domain: typeof row.verified_domain === 'string' ? row.verified_domain : null,
         bm25_score: Number(row.rank_score || 0),
       }));
+
+    try {
+      // Stage 1: Pure GIN index lookup via websearch_to_tsquery (ranks IDs first, reads TOASTed content only for top K)
+      const runGinQuery = async (tsQueryInput: string, minRank: number): Promise<SearchVaultRow[]> => {
+        const params: unknown[] = [tsQueryInput, candidateLimit, minRank];
+        const catClause = categorySlug ? `AND c.slug = $${params.push(categorySlug)}` : '';
+        const sql = `
+          WITH ranked AS (
+            SELECT
+              a.id,
+              ts_rank_cd(a.search_vector, websearch_to_tsquery('english', $1)) AS rank_score,
+              a.composite_quality_score,
+              a.approved_at
+            FROM articles a
+            LEFT JOIN creator_profiles cp ON a.creator_id = cp.id
+            LEFT JOIN categories c ON a.category_id = c.id
+            WHERE a.search_vector @@ websearch_to_tsquery('english', $1)
+              AND a.status = 'approved'
+              AND a.licensing_status = 'active'
+              AND a.freshness_status NOT IN ('outdated', 'superseded', 'flagged')
+              AND (a.withdrawal_effective_at IS NULL OR a.withdrawal_effective_at > NOW())
+              AND (a.expires_at IS NULL OR a.expires_at > NOW())
+              AND (cp.is_active IS NULL OR cp.is_active = true)
+              ${catClause}
+            ORDER BY rank_score DESC, a.composite_quality_score DESC NULLS LAST, a.approved_at DESC
+            LIMIT $2
+          )
+          SELECT
+            a.id AS article_id,
+            a.title,
+            a.slug,
+            a.excerpt,
+            a.content AS full_content,
+            a.approved_at,
+            a.freshness_status,
+            a.version_number,
+            a.composite_quality_score,
+            COALESCE(cp.display_name, 'Verified Contributor') AS author_name,
+            COALESCE(cp.slug, 'author') AS author_slug,
+            cp.verified_domain,
+            r.rank_score
+          FROM ranked r
+          INNER JOIN articles a ON a.id = r.id
+          LEFT JOIN creator_profiles cp ON a.creator_id = cp.id
+          WHERE r.rank_score >= $3
+          ORDER BY r.rank_score DESC;
+        `;
+        const dbRes = await executeRawSQL(sql, params);
+        return mapSparseRows((dbRes?.rows as Record<string, unknown>[]) || []);
+      };
+
+      const exactRows = await runGinQuery(trimmed, 0.04);
+      if (exactRows.length >= 3) {
+        return exactRows;
+      }
+
+      // Stage 2: Broaden with stopword-filtered OR keywords only if exact GIN search returned < 3 hits
+      const orText = buildOrTsQueryText(trimmed);
+      if (orText && orText.toLowerCase() !== trimmed.toLowerCase()) {
+        const broadRows = await runGinQuery(orText, 0.05);
+        if (broadRows.length > 0) {
+          const seen = new Set(exactRows.map((r) => r.article_id));
+          return [...exactRows, ...broadRows.filter((r) => !seen.has(r.article_id))].slice(0, candidateLimit);
+        }
+      }
+
+      if (exactRows.length > 0) return exactRows;
+
+      // Stage 3: Separate non-Latin fallback only when query contains non-ASCII script (e.g. Bengali/Arabic)
+      const ilikeToken = pickIlikeToken(trimmed);
+      if (ilikeToken) {
+        const params: unknown[] = [`%${ilikeToken}%`, candidateLimit];
+        const catClause = categorySlug ? `AND c.slug = $${params.push(categorySlug)}` : '';
+        const ilikeSql = `
+          SELECT
+            a.id AS article_id,
+            a.title,
+            a.slug,
+            a.excerpt,
+            a.content AS full_content,
+            a.approved_at,
+            a.freshness_status,
+            a.version_number,
+            a.composite_quality_score,
+            COALESCE(cp.display_name, 'Verified Contributor') AS author_name,
+            COALESCE(cp.slug, 'author') AS author_slug,
+            cp.verified_domain,
+            0.1::float AS rank_score
+          FROM articles a
+          LEFT JOIN creator_profiles cp ON a.creator_id = cp.id
+          LEFT JOIN categories c ON a.category_id = c.id
+          WHERE a.status = 'approved'
+            AND a.licensing_status = 'active'
+            AND a.freshness_status NOT IN ('outdated', 'superseded', 'flagged')
+            AND (a.withdrawal_effective_at IS NULL OR a.withdrawal_effective_at > NOW())
+            AND (a.expires_at IS NULL OR a.expires_at > NOW())
+            AND (cp.is_active IS NULL OR cp.is_active = true)
+            AND a.title ILIKE $1
+            ${catClause}
+          ORDER BY a.composite_quality_score DESC NULLS LAST, a.approved_at DESC
+          LIMIT $2;
+        `;
+        const dbRes = await executeRawSQL(ilikeSql, params);
+        return mapSparseRows((dbRes?.rows as Record<string, unknown>[]) || []);
+      }
+
+      return [];
     } catch (err) {
       console.warn('[Search Service] Sparse FTS search warning:', err);
       return [];

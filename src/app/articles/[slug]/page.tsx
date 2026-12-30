@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
@@ -154,12 +155,14 @@ export async function generateMetadata({
   };
 }
 
-async function fetchArticle(slugOrId: string) {
+const fetchArticle = cache(async (slugOrId: string) => {
+  const lowerSlug = slugOrId.toLowerCase();
   const byUuid = isValidUuid(slugOrId);
 
-  // 1. Direct PostgreSQL pool query (approved + active licensed knowledge only)
+  // 1. Indexed Direct PostgreSQL lookup (exact PK or B-tree slug index — avoids full table scans)
+  let dbQueryFailed = false;
   try {
-    const sql = `
+    const buildSelect = (matchClause: string) => `
       SELECT 
         a.id,
         a.title,
@@ -188,64 +191,76 @@ async function fetchArticle(slugOrId: string) {
         cp.reputation_score as author_reputation
       FROM articles a
       LEFT JOIN creator_profiles cp ON a.creator_id = cp.id
-      WHERE a.status = 'approved'
+      WHERE ${matchClause}
+        AND a.status = 'approved'
         AND (a.licensing_status IS NULL OR a.licensing_status = 'active')
         AND (a.withdrawal_effective_at IS NULL OR a.withdrawal_effective_at > NOW())
         AND (a.expires_at IS NULL OR a.expires_at > NOW())
         AND (cp.id IS NULL OR cp.is_active = true)
-        AND (
-          lower(a.slug) = lower($1)
-          OR ($2::boolean AND a.id::text = $1)
-          OR replace(lower(a.slug), '-', '') = replace(lower($1), '-', '')
-        )
       LIMIT 1;
     `;
-    const res = await executeRawSQL(sql, [slugOrId, byUuid]);
-    if (res && res.rows && res.rows.length > 0) {
-      return res.rows[0];
+
+    const primaryRes = byUuid
+      ? await executeRawSQL(buildSelect('a.id = $1::uuid'), [slugOrId])
+      : await executeRawSQL(buildSelect('a.slug = $1'), [slugOrId]);
+
+    if (primaryRes && primaryRes.rows && primaryRes.rows.length > 0) {
+      return primaryRes.rows[0];
     }
-  } catch (err) {
-    console.warn('[Article Page] Direct DB fetch error:', err);
-  }
 
-  // 2. Supabase REST API fallback
-  try {
-    const client = createServerClient();
-    const lookupCol = byUuid ? 'id' : 'slug';
-    const { data } = await client
-      .from('articles')
-      .select(
-        'id, title, slug, content, excerpt, tags, images_json, word_count, status, approved_at, created_at, expires_at, composite_quality_score, licensing_status, withdrawal_effective_at, provenance_role, original_publisher, original_url, license_type, references_json, source_links, creator_profiles(id, user_id, display_name, bio, profile_image_url, reputation_tier, reputation_score, is_active)'
-      )
-      .eq(lookupCol, slugOrId)
-      .eq('status', 'approved')
-      .limit(1)
-      .maybeSingle();
-
-    if (data) {
-      const record = data as any;
-      const withdrawn =
-        record.licensing_status && record.licensing_status !== 'active';
-      const pastWithdrawal =
-        record.withdrawal_effective_at &&
-        new Date(record.withdrawal_effective_at).getTime() <= Date.now();
-      const expired =
-        record.expires_at && new Date(record.expires_at).getTime() <= Date.now();
-      const creator = record.creator_profiles;
-      if (!withdrawn && !pastWithdrawal && !expired && (!creator || creator.is_active !== false)) {
-        return {
-          ...record,
-          author_user_id: creator?.user_id,
-          author_name: creator?.display_name || 'Verified Contributor',
-          author_bio: creator?.bio,
-          author_avatar: creator?.profile_image_url,
-          author_tier: creator?.reputation_tier || 'contributor',
-          author_reputation: creator?.reputation_score,
-        };
+    // Case-normalized retry still hits the exact B-tree slug index when URL had uppercase letters
+    if (!byUuid && slugOrId !== lowerSlug) {
+      const lowerRes = await executeRawSQL(buildSelect('a.slug = $1'), [lowerSlug]);
+      if (lowerRes && lowerRes.rows && lowerRes.rows.length > 0) {
+        return lowerRes.rows[0];
       }
     }
   } catch (err) {
-    console.warn('[Article Page] Supabase REST fetch error:', err);
+    dbQueryFailed = true;
+    console.warn('[Article Page] Direct DB fetch error:', err);
+  }
+
+  // 2. Supabase REST API fallback (only when direct Postgres failed, avoiding double DB hits on 404s)
+  if (dbQueryFailed) {
+    try {
+      const client = createServerClient();
+      const lookupCol = byUuid ? 'id' : 'slug';
+      const lookupVal = byUuid ? slugOrId : lowerSlug;
+      const { data } = await client
+        .from('articles')
+        .select(
+          'id, title, slug, content, excerpt, tags, images_json, word_count, status, approved_at, created_at, expires_at, composite_quality_score, licensing_status, withdrawal_effective_at, provenance_role, original_publisher, original_url, license_type, references_json, source_links, creator_profiles(id, user_id, display_name, bio, profile_image_url, reputation_tier, reputation_score, is_active)'
+        )
+        .eq(lookupCol, lookupVal)
+        .eq('status', 'approved')
+        .limit(1)
+        .maybeSingle();
+
+      if (data) {
+        const record = data as any;
+        const withdrawn =
+          record.licensing_status && record.licensing_status !== 'active';
+        const pastWithdrawal =
+          record.withdrawal_effective_at &&
+          new Date(record.withdrawal_effective_at).getTime() <= Date.now();
+        const expired =
+          record.expires_at && new Date(record.expires_at).getTime() <= Date.now();
+        const creator = record.creator_profiles;
+        if (!withdrawn && !pastWithdrawal && !expired && (!creator || creator.is_active !== false)) {
+          return {
+            ...record,
+            author_user_id: creator?.user_id,
+            author_name: creator?.display_name || 'Verified Contributor',
+            author_bio: creator?.bio,
+            author_avatar: creator?.profile_image_url,
+            author_tier: creator?.reputation_tier || 'contributor',
+            author_reputation: creator?.reputation_score,
+          };
+        }
+      }
+    } catch (err) {
+      console.warn('[Article Page] Supabase REST fetch error:', err);
+    }
   }
 
   // 3. Demo articles fallback (non-production only)
@@ -268,7 +283,7 @@ async function fetchArticle(slugOrId: string) {
   }
 
   return null;
-}
+});
 
 async function getViewerAccess(): Promise<{ viewerId: string | null; isPro: boolean }> {
   try {
