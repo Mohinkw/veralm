@@ -69,6 +69,15 @@ export async function recordQueryAndAttribution(params: {
         return queryId;
       }
 
+      const articleIds: string[] = [];
+      const retrievalRanks: number[] = [];
+      const cosineSims: Array<number | null> = [];
+      const bm25Scores: Array<number | null> = [];
+      const hybridScores: number[] = [];
+      const weights: number[] = [];
+      const primaryFlags: boolean[] = [];
+      const citedFlags: boolean[] = [];
+
       for (const item of realItems) {
         const sim =
           typeof item.row.similarity === 'number' && Number.isFinite(item.row.similarity)
@@ -82,44 +91,101 @@ export async function recordQueryAndAttribution(params: {
           sim !== null ? sim : bm25 !== null ? Math.min(1, Number((bm25 / 2).toFixed(4))) : 0.5;
         const weight = Number(Math.max(0, Math.min(1, item.contributionWeight)).toFixed(4));
 
-        await client.query(
-          `WITH target AS (
-             SELECT id, creator_id FROM articles WHERE id = $2::uuid LIMIT 1
-           ),
-           ins AS (
-             INSERT INTO article_usage_events (
-               query_id, article_id, creator_id, retrieval_rank,
-               cosine_similarity, bm25_score, hybrid_score,
-               contribution_score, contribution_weight,
-               was_primary_source, was_cited, chunks_used, revenue_period
-             )
-             SELECT $1::uuid, target.id, target.creator_id, $3,
-                    $4, $5, $6, $7, $7, $8, $9, 1, $10
-             FROM target
-             RETURNING article_id, creator_id
-           ),
-           upd_art AS (
-             UPDATE articles
-             SET total_query_contributions = total_query_contributions + CASE WHEN $9 THEN 1 ELSE 0 END
-             WHERE id IN (SELECT article_id FROM ins)
-           )
-           UPDATE creator_profiles
-           SET total_query_contributions = total_query_contributions + CASE WHEN $9 THEN 1 ELSE 0 END
-           WHERE id IN (SELECT creator_id FROM ins)`,
-          [
-            queryId,
-            item.row.article_id,
-            item.retrievalRank,
-            sim,
-            bm25,
-            hybrid,
-            weight,
-            item.wasPrimarySource,
-            item.wasCited,
-            revenuePeriod,
-          ]
-        );
+        articleIds.push(item.row.article_id);
+        retrievalRanks.push(item.retrievalRank);
+        cosineSims.push(sim);
+        bm25Scores.push(bm25);
+        hybridScores.push(hybrid);
+        weights.push(weight);
+        primaryFlags.push(item.wasPrimarySource);
+        citedFlags.push(item.wasCited);
       }
+
+      // Single batched CTE eliminates the N+1 attribution loop (VERALM-H) and cuts DB round-trips & Disk IO
+      await client.query(
+        `WITH input_rows AS (
+           SELECT *
+           FROM unnest(
+             $2::uuid[],
+             $3::int[],
+             $4::numeric[],
+             $5::numeric[],
+             $6::numeric[],
+             $7::numeric[],
+             $8::boolean[],
+             $9::boolean[]
+           ) AS t(
+             article_id,
+             retrieval_rank,
+             cosine_similarity,
+             bm25_score,
+             hybrid_score,
+             contribution_weight,
+             was_primary_source,
+             was_cited
+           )
+         ),
+         ins AS (
+           INSERT INTO article_usage_events (
+             query_id, article_id, creator_id, retrieval_rank,
+             cosine_similarity, bm25_score, hybrid_score,
+             contribution_score, contribution_weight,
+             was_primary_source, was_cited, chunks_used, revenue_period
+           )
+           SELECT
+             $1::uuid,
+             a.id,
+             a.creator_id,
+             ir.retrieval_rank,
+             ir.cosine_similarity,
+             ir.bm25_score,
+             ir.hybrid_score,
+             ir.contribution_weight,
+             ir.contribution_weight,
+             ir.was_primary_source,
+             ir.was_cited,
+             1,
+             $10
+           FROM input_rows ir
+           INNER JOIN articles a ON a.id = ir.article_id
+           WHERE a.creator_id IS NOT NULL
+           RETURNING article_id, creator_id, was_cited
+         ),
+         art_counts AS (
+           SELECT article_id, COUNT(*)::int AS cited_cnt
+           FROM ins
+           WHERE was_cited = true
+           GROUP BY article_id
+         ),
+         upd_art AS (
+           UPDATE articles a
+           SET total_query_contributions = a.total_query_contributions + ac.cited_cnt
+           FROM art_counts ac
+           WHERE a.id = ac.article_id
+         ),
+         creator_counts AS (
+           SELECT creator_id, COUNT(*)::int AS cited_cnt
+           FROM ins
+           WHERE was_cited = true
+           GROUP BY creator_id
+         )
+         UPDATE creator_profiles cp
+         SET total_query_contributions = cp.total_query_contributions + cc.cited_cnt
+         FROM creator_counts cc
+         WHERE cp.id = cc.creator_id`,
+        [
+          queryId,
+          articleIds,
+          retrievalRanks,
+          cosineSims,
+          bm25Scores,
+          hybridScores,
+          weights,
+          primaryFlags,
+          citedFlags,
+          revenuePeriod,
+        ]
+      );
 
       return queryId;
     });
