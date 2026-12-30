@@ -43,15 +43,9 @@ next-env.d.ts
 .idea/
 .vscode/
 
-# Video generation folders (local only)
+# Video generation & archived videos (local only)
 /video/
-/video-hf/
-
-# Generated marketing media binaries
-marketing/**/raw/
-marketing/**/*.mp4
-marketing/**/*.webm
-marketing/**/*.mp3
+/video-archive/
 
 # Local audit scratch files
 veralm-audit.zip
