@@ -46,6 +46,7 @@ next-env.d.ts
 # Video generation & archived videos (local only)
 /video/
 /video-archive/
+/.agents/
 
 # Local audit scratch files
 veralm-audit.zip
