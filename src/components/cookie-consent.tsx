@@ -155,15 +155,14 @@ export function CookieConsentBanner() {
     <div
       role="region"
       aria-label="Cookie and analytics preferences"
-      className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-4 sm:max-w-md z-50 rounded-2xl border border-border bg-card/95 backdrop-blur-md p-4 shadow-xl"
+      className="fixed bottom-3 left-3 right-3 sm:left-auto sm:right-4 sm:max-w-sm z-50 rounded-2xl border border-border bg-card/95 backdrop-blur-md p-3 shadow-xl"
     >
-      <div className="flex items-start gap-2.5">
-        <ShieldCheck className="h-4 w-4 text-primary shrink-0 mt-0.5" />
-        <div className="space-y-2.5 text-xs">
-          <p className="font-semibold text-foreground">Privacy &amp; Consent Preferences</p>
-          <p className="text-muted-foreground leading-relaxed">
-            VeraLM uses essential session cookies for security. Choose whether to enable analytics
-            or advertising cookies. Read our{' '}
+      <div className="flex items-start gap-2">
+        <ShieldCheck className="h-3.5 w-3.5 text-primary shrink-0 mt-0.5" />
+        <div className="space-y-2 text-[11px]">
+          <p className="font-semibold text-foreground">Privacy &amp; Consent</p>
+          <p className="text-muted-foreground leading-snug">
+            Essential cookies only unless you opt in.{' '}
             <Link href="/privacy" className="text-primary underline hover:no-underline">
               Privacy Policy
             </Link>

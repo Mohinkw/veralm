@@ -1249,7 +1249,7 @@ export default function AIChatPage() {
                     VeraLM
                   </h1>
                 </div>
-                <p className="text-xs sm:text-sm text-muted-foreground max-w-md mx-auto">
+                <p className="text-sm text-muted-foreground max-w-md mx-auto leading-relaxed">
                   Powered exclusively by verified human experts — every answer cites real authors and shares royalties.
                 </p>
               </div>

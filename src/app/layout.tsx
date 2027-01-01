@@ -25,6 +25,7 @@ const notoBengali = Noto_Sans_Bengali({
   weight: ['400', '500', '600', '700'],
   variable: '--font-bengali',
   display: 'swap',
+  preload: false,
 });
 
 const siteUrl = getSiteUrl();
